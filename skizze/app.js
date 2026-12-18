@@ -3,11 +3,19 @@
 // ---------- Konstanten ----------
 const SIZES = { "1:1": [1024, 1024], "3:2": [1536, 1024], "2:3": [1024, 1536] };
 const OPENAI_SIZES = { "1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536" };
-const DEFAULT_MODELS = { gemini: "gemini-2.5-flash-image", openai: "gpt-image-1" };
+const DEFAULT_MODELS = { gemini: "gemini-2.5-flash-image", openai: "gpt-image-1", drawthings: "" };
+const ON_MAC_SERVER = !location.hostname.endsWith("github.io");
 const PROVIDER_HINTS = {
   gemini: "Schlüssel gibt es kostenlos unter aistudio.google.com → „Get API key“.",
   openai: "Schlüssel unter platform.openai.com → API keys (kostenpflichtig, Organisation muss verifiziert sein).",
+  drawthings: "Rechnet lokal auf dem Mac, kein Schlüssel nötig. Die App muss dafür über server.py auf dem Mac geöffnet sein. " +
+    "Modell leer lassen = das in Draw Things gewählte Modell (sowie dessen Schritte, Sampler usw.). " +
+    "Das Motiv bitte ins Textfeld schreiben, am besten auf Englisch (z. B. „red rose with dew drops“) – Draw Things erkennt die Skizze nicht selbst.",
 };
+
+const DT_NEGATIVE =
+  "drawing, sketch, lineart, line art, pencil, outline, cartoon, illustration, painting, anime, 3d render, " +
+  "text, watermark, signature, border, frame, white background, blurry, lowres, deformed";
 
 const BASE_PROMPT =
   "The attached image is a simple hand-drawn sketch made with a pencil on a tablet. " +
@@ -56,7 +64,7 @@ const state = {
 
 // ---------- Einstellungen ----------
 const settings = {
-  get provider() { return localStorage.getItem("skizze.provider") || "gemini"; },
+  get provider() { return localStorage.getItem("skizze.provider") || (ON_MAC_SERVER ? "drawthings" : "gemini"); },
   set provider(v) { localStorage.setItem("skizze.provider", v); },
   key(p) { return localStorage.getItem("skizze.key." + p) || ""; },
   setKey(p, v) { localStorage.setItem("skizze.key." + p, v); },
@@ -300,6 +308,37 @@ async function generateOpenAI(key, model, prompt, b64) {
   return { img: "data:image/png;base64," + b, text: "" };
 }
 
+async function generateDrawThings(_key, model, _prompt, b64) {
+  if (!ON_MAC_SERVER) {
+    throw new Error("Draw Things funktioniert nur, wenn die App über server.py auf dem Mac geöffnet ist (http://<Mac>.local:8000).");
+  }
+  const subject = $("prompt").value.trim();
+  const [width, height] = SIZES[state.aspect];
+  const body = {
+    prompt: `${subject}, professional photograph, photorealistic, real photo, highly detailed, sharp focus. ${STYLES[$("style").value]}`,
+    negative_prompt: DT_NEGATIVE,
+    init_images: [b64],
+    // Wie stark Draw Things von der Skizze abweichen darf (1 = komplett neu)
+    strength: $("fidelity").value === "layout" ? 0.72 : 0.88,
+    width,
+    height,
+    seed: -1,
+  };
+  if (model) body.model = model;
+  const res = await fetch("/sdapi/v1/img2img", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const raw = await res.text();
+  let data = {};
+  try { data = JSON.parse(raw); } catch (_) {}
+  if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+  const b = data.images?.[0];
+  if (!b) throw new Error("Draw Things hat kein Bild geliefert.");
+  return { img: b.startsWith("data:") ? b : "data:image/png;base64," + b, text: "" };
+}
+
 function setStatus(msg, isError = false) {
   $("status").textContent = msg;
   $("status").classList.toggle("error", isError);
@@ -316,7 +355,12 @@ async function generate() {
   if (state.busy) return;
   const provider = settings.provider;
   const key = settings.key(provider);
-  if (!key) {
+  if (provider === "drawthings" && !$("prompt").value.trim()) {
+    setStatus("Bitte ins Textfeld schreiben, was du gezeichnet hast am besten auf Englisch (z. B. „red rose“) – Draw Things erkennt das nicht selbst.", true);
+    $("prompt").focus();
+    return;
+  }
+  if (!key && provider !== "drawthings") {
     setStatus("Bitte zuerst einen API-Schlüssel in den Einstellungen (⚙︎) eintragen.", true);
     openSettings();
     return;
@@ -329,7 +373,7 @@ async function generate() {
   setStatus("");
   const t0 = performance.now();
   try {
-    const fn = provider === "openai" ? generateOpenAI : generateGemini;
+    const fn = { openai: generateOpenAI, drawthings: generateDrawThings }[provider] || generateGemini;
     const { img, text } = await fn(key, settings.model(provider), buildPrompt(), sketchBase64());
     state.results.unshift(img);
     showResult(0);
@@ -399,6 +443,7 @@ function fillSettings(provider) {
   $("apiKey").value = settings.key(provider);
   $("model").value = settings.model(provider);
   $("providerHint").textContent = PROVIDER_HINTS[provider];
+  $("apiKeyLabel").hidden = provider === "drawthings";
 }
 
 function openSettings() {
@@ -414,7 +459,7 @@ $("settings").addEventListener("close", () => {
   settings.provider = p;
   settings.setKey(p, $("apiKey").value.trim());
   settings.setModel(p, $("model").value.trim());
-  setStatus("Einstellungen gespeichert (" + (p === "openai" ? "OpenAI" : "Gemini") + ").");
+  setStatus("Einstellungen gespeichert (" + ({ openai: "OpenAI", drawthings: "Draw Things" }[p] || "Gemini") + ").");
 });
 
 // ---------- Start ----------
