@@ -10,6 +10,7 @@ Danach auf dem iPad die angezeigte Adresse in Safari öffnen.
 Optionen (Umgebungsvariablen):
   PORT=8000                               Port dieser App
   DRAW_THINGS_URL=http://127.0.0.1:7860   Adresse des Draw-Things-API-Servers
+  LMSTUDIO_URL=http://127.0.0.1:1234      Adresse des LM-Studio-Servers (zum Erkennen der Skizze)
   OLLAMA_URL=http://127.0.0.1:11434       Adresse von Ollama (optional, zum Erkennen der Skizze)
 """
 
@@ -23,6 +24,7 @@ import urllib.request
 
 PORT = int(os.environ.get("PORT", "8000"))
 DRAW_THINGS_URL = os.environ.get("DRAW_THINGS_URL", "http://127.0.0.1:7860").rstrip("/")
+LMSTUDIO_URL = os.environ.get("LMSTUDIO_URL", "http://127.0.0.1:1234").rstrip("/")
 OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 KEEPALIVE_SECONDS = 10  # hält die Verbindung offen, während Draw Things rechnet
@@ -41,6 +43,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             target, name, hint = DRAW_THINGS_URL + self.path, "Draw Things", (
                 "Läuft Draw Things und ist der API-Server (HTTP) eingeschaltet?")
             base = DRAW_THINGS_URL
+        elif self.path.startswith("/lmstudio/"):
+            target, name, hint = LMSTUDIO_URL + self.path[len("/lmstudio"):], "LM Studio", (
+                "Ist LM Studio geöffnet und der Server gestartet (Developer → Start Server)?")
+            base = LMSTUDIO_URL
         elif self.path.startswith("/ollama/"):
             target, name, hint = OLLAMA_URL + self.path[len("/ollama"):], "Ollama", (
                 "Ist Ollama installiert und gestartet?")
@@ -118,6 +124,7 @@ def main():
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("Skizze → Foto läuft.")
     print(f"Draw Things wird erwartet unter: {DRAW_THINGS_URL}")
+    print(f"LM Studio wird erwartet unter: {LMSTUDIO_URL}")
     print(f"Ollama (optional) wird erwartet unter: {OLLAMA_URL}")
     print("Auf dem iPad in Safari öffnen (gleiches WLAN):")
     for addr in local_addresses():

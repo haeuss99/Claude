@@ -10,7 +10,7 @@ const PROVIDER_HINTS = {
   openai: "Schlüssel unter platform.openai.com → API keys (kostenpflichtig, Organisation muss verifiziert sein).",
   drawthings: "Rechnet lokal auf dem Mac, kein Schlüssel nötig. Die App muss dafür über server.py auf dem Mac geöffnet sein. " +
     "Modell leer lassen = das in Draw Things gewählte Modell (sowie dessen Schritte, Sampler usw.). " +
-    "Was du gezeichnet hast, erkennt vorher Gemini Flash (Schlüssel nötig, Erkennung meist kostenlos) oder Ollama (lokal auf dem Mac).",
+    "Was du gezeichnet hast, erkennt vorher ein Modell mit Bildverständnis: LM Studio oder Ollama (lokal auf dem Mac) oder Gemini Flash (Schlüssel nötig).",
 };
 
 const RECOGNIZE_GEMINI_MODEL = "gemini-2.5-flash";
@@ -72,7 +72,9 @@ const settings = {
   key(p) { return localStorage.getItem("skizze.key." + p) || ""; },
   setKey(p, v) { localStorage.setItem("skizze.key." + p, v); },
   model(p) { return localStorage.getItem("skizze.model." + p) || DEFAULT_MODELS[p]; },
-  get recognizer() { return localStorage.getItem("skizze.recognizer") || "gemini"; },
+  get recognizer() { return localStorage.getItem("skizze.recognizer") || "lmstudio"; },
+  get lmstudioModel() { return localStorage.getItem("skizze.lmstudioModel") || ""; },
+  set lmstudioModel(v) { localStorage.setItem("skizze.lmstudioModel", v); },
   set recognizer(v) { localStorage.setItem("skizze.recognizer", v); },
   get ollamaModel() { return localStorage.getItem("skizze.ollamaModel") || DEFAULT_OLLAMA_MODEL; },
   set ollamaModel(v) { localStorage.setItem("skizze.ollamaModel", v || DEFAULT_OLLAMA_MODEL); },
@@ -343,6 +345,38 @@ async function recognizeWithGemini(b64, extra) {
   return text;
 }
 
+async function recognizeWithLMStudio(b64, extra) {
+  const body = {
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: recognizePrompt(extra) },
+        { type: "image_url", image_url: { url: "data:image/png;base64," + b64 } },
+      ],
+    }],
+    temperature: 0.2,
+    max_tokens: 1500,
+  };
+  if (settings.lmstudioModel) body.model = settings.lmstudioModel;
+  const res = await fetch("/lmstudio/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const raw = await res.text();
+  let data = {};
+  try { data = JSON.parse(raw); } catch (_) {}
+  if (!res.ok || data.error) {
+    const msg = typeof data.error === "string" ? data.error : data.error?.message;
+    throw new Error("Erkennung (LM Studio): " + (msg || `HTTP ${res.status}`) +
+      " – Ist in LM Studio ein Modell mit Bildverständnis (Vision) geladen und der Server gestartet?");
+  }
+  // Denkende Modelle (z. B. Qwen) schreiben ihre Überlegungen in <think>…</think> – die entfernen
+  const text = (data.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (!text) throw new Error("LM Studio konnte die Skizze nicht erkennen.");
+  return text;
+}
+
 async function recognizeWithOllama(b64, extra) {
   const res = await fetch("/ollama/api/generate", {
     method: "POST",
@@ -364,7 +398,7 @@ async function generateDrawThings(_key, model, _prompt, b64) {
   }
   const extra = $("prompt").value.trim();
   setStatus("Skizze wird erkannt …");
-  const recognize = settings.recognizer === "ollama" ? recognizeWithOllama : recognizeWithGemini;
+  const recognize = { ollama: recognizeWithOllama, lmstudio: recognizeWithLMStudio }[settings.recognizer] || recognizeWithGemini;
   const subject = (await recognize(b64, extra)).replace(/^["'„]+|["'“]+$/g, "").replace(/\s+/g, " ");
   setStatus(`Erkannt: ${subject} – Foto wird in Draw Things erzeugt …`);
   const [width, height] = SIZES[state.aspect];
@@ -498,13 +532,15 @@ function fillSettings(provider) {
   $("recognizer").value = settings.recognizer;
   $("recogKey").value = settings.key("gemini");
   $("ollamaModel").value = settings.ollamaModel;
+  $("lmstudioModel").value = settings.lmstudioModel;
   updateRecognizerFields();
 }
 
 function updateRecognizerFields() {
-  const ollama = $("recognizer").value === "ollama";
-  $("recogKeyLabel").hidden = ollama;
-  $("ollamaModelLabel").hidden = !ollama;
+  const r = $("recognizer").value;
+  $("recogKeyLabel").hidden = r !== "gemini";
+  $("ollamaModelLabel").hidden = r !== "ollama";
+  $("lmstudioModelLabel").hidden = r !== "lmstudio";
 }
 $("recognizer").addEventListener("change", updateRecognizerFields);
 
@@ -523,6 +559,7 @@ $("settings").addEventListener("close", () => {
     settings.recognizer = $("recognizer").value;
     settings.setKey("gemini", $("recogKey").value.trim());
     settings.ollamaModel = $("ollamaModel").value.trim();
+    settings.lmstudioModel = $("lmstudioModel").value.trim();
   } else {
     settings.setKey(p, $("apiKey").value.trim());
   }

@@ -122,12 +122,16 @@
     <div id="dtOptions" class="settings-form" hidden>
       <label>Motiv erkennen mit
         <select id="recognizer">
-          <option value="gemini">Gemini Flash (Google)</option>
+          <option value="lmstudio">LM Studio (lokal auf dem Mac)</option>
           <option value="ollama">Ollama (lokal auf dem Mac)</option>
+          <option value="gemini">Gemini Flash (Google)</option>
         </select>
       </label>
       <label id="recogKeyLabel">Gemini-Schlüssel
         <input type="password" id="recogKey" autocomplete="off" placeholder="AIza…" />
+      </label>
+      <label id="lmstudioModelLabel">LM-Studio-Modell (leer = das geladene Modell)
+        <input type="text" id="lmstudioModel" autocomplete="off" placeholder="leer lassen" />
       </label>
       <label id="ollamaModelLabel">Ollama-Modell (mit Bildverständnis)
         <input type="text" id="ollamaModel" autocomplete="off" />
