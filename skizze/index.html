@@ -51,7 +51,7 @@
     </div>
 
     <div class="prompt-row">
-      <textarea id="prompt" rows="2" placeholder="Optional – die KI erkennt das Motiv selbst. Zusatzwünsche z. B. „mit Tautropfen, Morgenlicht“"></textarea>
+      <textarea id="prompt" rows="3" placeholder="Bildbeschreibung – mit „Erkennen“ ausfüllen lassen und ergänzen, z. B. „… bei Regen, nachts“. Leer lassen = automatisch."></textarea>
     </div>
     <div class="options-row">
       <label>Stil
@@ -82,7 +82,10 @@
       <label class="check">
         <input type="checkbox" id="penOnly" checked /> Nur Pencil
       </label>
-      <button type="button" id="generateBtn" class="primary">Foto erzeugen</button>
+      <div class="buttons">
+        <button type="button" id="recognizeBtn">Erkennen</button>
+        <button type="button" id="generateBtn" class="primary">Foto erzeugen</button>
+      </div>
     </div>
   </section>
 
