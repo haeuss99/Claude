@@ -140,7 +140,8 @@ select, input[type="text"], input[type="password"], textarea {
   color: var(--muted);
 }
 .options-row label.check { flex-direction: row; align-items: center; min-height: 44px; }
-.options-row .primary { margin-left: auto; padding: 0 20px; }
+.options-row .buttons { margin-left: auto; display: flex; gap: 10px; }
+.options-row .buttons button { padding: 0 20px; }
 
 .result-box {
   position: relative;

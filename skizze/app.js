@@ -317,90 +317,133 @@ async function generateOpenAI(key, model, prompt, b64) {
   return { img: "data:image/png;base64," + b, text: "" };
 }
 
-function recognizePrompt(extra) {
+// ---------- Bildverständnis (LM Studio / Ollama / Gemini) ----------
+const SKETCH_INTRO = "This is a rough hand-drawn sketch made on a tablet. Identify which real-world subject it depicts. ";
+
+// Direkt aus der Skizze ein englischer Prompt (wenn das Textfeld leer ist)
+const PROMPT_FROM_SKETCH =
+  SKETCH_INTRO +
+  "Answer with ONLY a short English prompt for a photo generator (max 30 words): the subject, its likely real colors " +
+  "and materials, and a fitting real setting. Never mention sketch, drawing, lines or outline. No preamble, no quotes.";
+
+// Knopf „Erkennen“: deutsche Beschreibung zum Lesen und Ergänzen
+function describeGermanPrompt(notes) {
   let t =
-    "This is a rough hand-drawn sketch made on a tablet. Identify which real-world subject it depicts. " +
-    "Answer with ONLY a short English prompt for a photo generator (max 30 words): the subject, its likely real colors " +
-    "and materials, and a fitting real setting. Never mention sketch, drawing, lines or outline. No preamble, no quotes.";
-  if (extra) t += ` Also include these wishes from the user (written in German, translate them): "${extra}".`;
+    SKETCH_INTRO +
+    "Describe in German, in one or two sentences, the real photo that should be made of it: the subject, its plausible " +
+    "real colors and materials, and a fitting real setting and light. Never mention sketch, drawing, lines or outline. " +
+    "Answer with ONLY the description, no preamble, no quotes.";
+  if (notes) t += ` Keep these notes from the user: "${notes}".`;
   return t;
 }
 
-async function recognizeWithGemini(b64, extra) {
-  const key = settings.key("gemini");
-  if (!key) throw new Error("Für die Erkennung bitte in den Einstellungen (⚙︎) einen Gemini-Schlüssel eintragen – oder Ollama wählen.");
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${RECOGNIZE_GEMINI_MODEL}:generateContent`;
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: recognizePrompt(extra) }, { inline_data: { mime_type: "image/png", data: b64 } }] }],
-      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
-    }),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error("Erkennung (Gemini): " + (data.error?.message || `HTTP ${res.status}`));
-  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join(" ").trim();
-  if (!text) throw new Error("Gemini konnte die Skizze nicht erkennen.");
-  return text;
+// „Foto erzeugen“ mit Text im Feld: in einen englischen Prompt übersetzen
+function translatePrompt(text) {
+  return (
+    "Turn the following image description (usually German) into a short English prompt for a photo generator " +
+    "(max 60 words). Keep every detail the user wrote. Answer with ONLY the prompt, no preamble, no quotes.\n\n" + text
+  );
 }
 
-async function recognizeWithLMStudio(b64, extra) {
-  const body = {
-    messages: [{
-      role: "user",
-      content: [
-        { type: "text", text: recognizePrompt(extra) },
-        { type: "image_url", image_url: { url: "data:image/png;base64," + b64 } },
-      ],
-    }],
-    temperature: 0.2,
-    max_tokens: 1500,
-  };
+function cleanAnswer(text) {
+  return text
+    .replace(/<think>[\s\S]*?<\/think>/g, "") // Überlegungen denkender Modelle (z. B. Qwen)
+    .replace(/^["'„“]+|["'“”]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function askGemini(prompt, b64) {
+  const key = settings.key("gemini");
+  if (!key) throw new Error("Für die Erkennung bitte in den Einstellungen (⚙︎) einen Gemini-Schlüssel eintragen – oder LM Studio wählen.");
+  const parts = [{ text: prompt }];
+  if (b64) parts.push({ inline_data: { mime_type: "image/png", data: b64 } });
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${RECOGNIZE_GEMINI_MODEL}:generateContent`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({ contents: [{ parts }], generationConfig: { thinkingConfig: { thinkingBudget: 0 } } }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error("Gemini: " + (data.error?.message || `HTTP ${res.status}`));
+  return (data.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join(" ");
+}
+
+async function askLMStudio(prompt, b64) {
+  const content = [{ type: "text", text: prompt }];
+  if (b64) content.push({ type: "image_url", image_url: { url: "data:image/png;base64," + b64 } });
+  const body = { messages: [{ role: "user", content }], temperature: 0.2, max_tokens: 1500 };
   if (settings.lmstudioModel) body.model = settings.lmstudioModel;
   const res = await fetch("/lmstudio/v1/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
   });
-  const raw = await res.text();
   let data = {};
-  try { data = JSON.parse(raw); } catch (_) {}
+  try { data = JSON.parse(await res.text()); } catch (_) {}
   if (!res.ok || data.error) {
     const msg = typeof data.error === "string" ? data.error : data.error?.message;
-    throw new Error("Erkennung (LM Studio): " + (msg || `HTTP ${res.status}`) +
+    throw new Error("LM Studio: " + (msg || `HTTP ${res.status}`) +
       " – Ist in LM Studio ein Modell mit Bildverständnis (Vision) geladen und der Server gestartet?");
   }
-  // Denkende Modelle (z. B. Qwen) schreiben ihre Überlegungen in <think>…</think> – die entfernen
-  const text = (data.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
-  if (!text) throw new Error("LM Studio konnte die Skizze nicht erkennen.");
-  return text;
+  return data.choices?.[0]?.message?.content || "";
 }
 
-async function recognizeWithOllama(b64, extra) {
+async function askOllama(prompt, b64) {
+  const body = { model: settings.ollamaModel, prompt, stream: false };
+  if (b64) body.images = [b64];
   const res = await fetch("/ollama/api/generate", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model: settings.ollamaModel, prompt: recognizePrompt(extra), images: [b64], stream: false }),
+    body: JSON.stringify(body),
   });
-  const raw = await res.text();
   let data = {};
-  try { data = JSON.parse(raw); } catch (_) {}
-  if (!res.ok || data.error) throw new Error("Erkennung (Ollama): " + (data.error || `HTTP ${res.status}`));
-  const text = (data.response || "").trim();
-  if (!text) throw new Error("Ollama konnte die Skizze nicht erkennen.");
+  try { data = JSON.parse(await res.text()); } catch (_) {}
+  if (!res.ok || data.error) throw new Error("Ollama: " + (data.error || `HTTP ${res.status}`));
+  return data.response || "";
+}
+
+async function ask(prompt, b64 = null) {
+  const fn = { ollama: askOllama, lmstudio: askLMStudio }[settings.recognizer] || askGemini;
+  const text = cleanAnswer(await fn(prompt, b64));
+  if (!text) throw new Error("Das Modell hat keine Antwort geliefert.");
   return text;
+}
+
+// Knopf „Erkennen“
+async function describeSketch() {
+  if (state.busy) return;
+  if (!state.strokes.length) {
+    setStatus("Die Skizze ist noch leer.", true);
+    return;
+  }
+  setBusy(true);
+  setStatus("Skizze wird erkannt …");
+  try {
+    const notes = $("prompt").value.trim();
+    $("prompt").value = await ask(describeGermanPrompt(notes), sketchBase64());
+    setStatus("Beschreibung ergänzen oder ändern, dann „Foto erzeugen“.");
+  } catch (err) {
+    setStatus("Fehler: " + err.message, true);
+  } finally {
+    setBusy(false);
+  }
 }
 
 async function generateDrawThings(_key, model, _prompt, b64) {
   if (!ON_MAC_SERVER) {
     throw new Error("Draw Things funktioniert nur, wenn die App über server.py auf dem Mac geöffnet ist (http://<Mac>.local:8000).");
   }
-  const extra = $("prompt").value.trim();
-  setStatus("Skizze wird erkannt …");
-  const recognize = { ollama: recognizeWithOllama, lmstudio: recognizeWithLMStudio }[settings.recognizer] || recognizeWithGemini;
-  const subject = (await recognize(b64, extra)).replace(/^["'„]+|["'“]+$/g, "").replace(/\s+/g, " ");
-  setStatus(`Erkannt: ${subject} – Foto wird in Draw Things erzeugt …`);
+  const text = $("prompt").value.trim();
+  let subject;
+  if (text) {
+    setStatus("Beschreibung wird übersetzt …");
+    subject = await ask(translatePrompt(text));
+  } else {
+    setStatus("Skizze wird erkannt …");
+    subject = await ask(PROMPT_FROM_SKETCH, b64);
+  }
+  const label = text ? "Prompt" : "Erkannt";
+  setStatus(`${label}: ${subject} – Foto wird in Draw Things erzeugt …`);
   const [width, height] = SIZES[state.aspect];
   const body = {
     prompt: `${subject}, professional photograph, photorealistic, real photo, highly detailed, sharp focus. ${STYLES[$("style").value]}`,
@@ -432,7 +475,7 @@ async function generateDrawThings(_key, model, _prompt, b64) {
   if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
   const b = data.images?.[0];
   if (!b) throw new Error("Draw Things hat kein Bild geliefert.");
-  return { img: b.startsWith("data:") ? b : "data:image/png;base64," + b, text: "Erkannt: " + subject };
+  return { img: b.startsWith("data:") ? b : "data:image/png;base64," + b, text: `${label}: ${subject}` };
 }
 
 function setStatus(msg, isError = false) {
@@ -444,6 +487,7 @@ function setBusy(busy) {
   state.busy = busy;
   $("spinner").hidden = !busy;
   $("generateBtn").disabled = busy;
+  $("recognizeBtn").disabled = busy;
   $("againBtn").disabled = busy || state.results.length === 0;
 }
 
@@ -470,7 +514,7 @@ async function generate() {
     showResult(0);
     renderHistory();
     const secs = ((performance.now() - t0) / 1000).toFixed(1);
-    const recognized = (text.match(/Erkannt:[^\n]*/) || [""])[0];
+    const recognized = (text.match(/(Erkannt|Prompt):[^\n]*/) || [""])[0];
     setStatus(recognized ? `${recognized} (${secs} s)` : `Fertig in ${secs} s`);
   } catch (err) {
     setStatus("Fehler: " + err.message, true);
@@ -525,6 +569,7 @@ async function saveResult() {
 }
 
 $("generateBtn").addEventListener("click", generate);
+$("recognizeBtn").addEventListener("click", describeSketch);
 $("againBtn").addEventListener("click", generate);
 $("saveBtn").addEventListener("click", saveResult);
 
@@ -575,5 +620,11 @@ $("settings").addEventListener("close", () => {
   setStatus("Einstellungen gespeichert (" + ({ openai: "OpenAI", drawthings: "Draw Things" }[p] || "Gemini") + ").");
 });
 
+function updateRecognizeButton() {
+  $("recognizeBtn").hidden = settings.provider !== "drawthings";
+}
+$("settings").addEventListener("close", updateRecognizeButton);
+
 // ---------- Start ----------
 setAspect(loadSketch());
+updateRecognizeButton();

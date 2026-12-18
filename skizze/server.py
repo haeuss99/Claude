@@ -109,7 +109,7 @@ def local_addresses():
     names = []
     host = socket.gethostname()
     if host:
-        names.append(host if host.endswith(".local") else host + ".local")
+        names.append(host.split(".")[0] + ".local")  # z. B. Mac-Studio.fritz.box → Mac-Studio.local
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.connect(("10.255.255.255", 1))  # sendet nichts, ermittelt nur die WLAN-IP
