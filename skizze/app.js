@@ -3,11 +3,22 @@
 // ---------- Konstanten ----------
 const SIZES = { "1:1": [1024, 1024], "3:2": [1536, 1024], "2:3": [1024, 1536] };
 const OPENAI_SIZES = { "1:1": "1024x1024", "3:2": "1536x1024", "2:3": "1024x1536" };
-const DEFAULT_MODELS = { gemini: "gemini-2.5-flash-image", openai: "gpt-image-1" };
+const DEFAULT_MODELS = { gemini: "gemini-2.5-flash-image", openai: "gpt-image-1", drawthings: "" };
+const ON_MAC_SERVER = !location.hostname.endsWith("github.io");
 const PROVIDER_HINTS = {
   gemini: "Schlüssel gibt es kostenlos unter aistudio.google.com → „Get API key“.",
   openai: "Schlüssel unter platform.openai.com → API keys (kostenpflichtig, Organisation muss verifiziert sein).",
+  drawthings: "Rechnet lokal auf dem Mac, kein Schlüssel nötig. Die App muss dafür über server.py auf dem Mac geöffnet sein. " +
+    "Modell leer lassen = das in Draw Things gewählte Modell (sowie dessen Schritte, Sampler usw.). " +
+    "Was du gezeichnet hast, erkennt vorher ein Modell mit Bildverständnis: LM Studio oder Ollama (lokal auf dem Mac) oder Gemini Flash (Schlüssel nötig).",
 };
+
+const RECOGNIZE_GEMINI_MODEL = "gemini-2.5-flash";
+const DEFAULT_OLLAMA_MODEL = "llama3.2-vision";
+
+const DT_NEGATIVE =
+  "drawing, sketch, lineart, line art, pencil, outline, cartoon, illustration, painting, anime, 3d render, " +
+  "text, watermark, signature, border, frame, white background, blurry, lowres, deformed";
 
 const BASE_PROMPT =
   "The attached image is a simple hand-drawn sketch made with a pencil on a tablet. " +
@@ -56,11 +67,17 @@ const state = {
 
 // ---------- Einstellungen ----------
 const settings = {
-  get provider() { return localStorage.getItem("skizze.provider") || "gemini"; },
+  get provider() { return localStorage.getItem("skizze.provider") || (ON_MAC_SERVER ? "drawthings" : "gemini"); },
   set provider(v) { localStorage.setItem("skizze.provider", v); },
   key(p) { return localStorage.getItem("skizze.key." + p) || ""; },
   setKey(p, v) { localStorage.setItem("skizze.key." + p, v); },
   model(p) { return localStorage.getItem("skizze.model." + p) || DEFAULT_MODELS[p]; },
+  get recognizer() { return localStorage.getItem("skizze.recognizer") || "lmstudio"; },
+  get lmstudioModel() { return localStorage.getItem("skizze.lmstudioModel") || ""; },
+  set lmstudioModel(v) { localStorage.setItem("skizze.lmstudioModel", v); },
+  set recognizer(v) { localStorage.setItem("skizze.recognizer", v); },
+  get ollamaModel() { return localStorage.getItem("skizze.ollamaModel") || DEFAULT_OLLAMA_MODEL; },
+  set ollamaModel(v) { localStorage.setItem("skizze.ollamaModel", v || DEFAULT_OLLAMA_MODEL); },
   setModel(p, v) { localStorage.setItem("skizze.model." + p, v || DEFAULT_MODELS[p]); },
 };
 
@@ -300,6 +317,116 @@ async function generateOpenAI(key, model, prompt, b64) {
   return { img: "data:image/png;base64," + b, text: "" };
 }
 
+function recognizePrompt(extra) {
+  let t =
+    "This is a rough hand-drawn sketch made on a tablet. Identify which real-world subject it depicts. " +
+    "Answer with ONLY a short English prompt for a photo generator (max 30 words): the subject, its likely real colors " +
+    "and materials, and a fitting real setting. Never mention sketch, drawing, lines or outline. No preamble, no quotes.";
+  if (extra) t += ` Also include these wishes from the user (written in German, translate them): "${extra}".`;
+  return t;
+}
+
+async function recognizeWithGemini(b64, extra) {
+  const key = settings.key("gemini");
+  if (!key) throw new Error("Für die Erkennung bitte in den Einstellungen (⚙︎) einen Gemini-Schlüssel eintragen – oder Ollama wählen.");
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${RECOGNIZE_GEMINI_MODEL}:generateContent`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "x-goog-api-key": key },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: recognizePrompt(extra) }, { inline_data: { mime_type: "image/png", data: b64 } }] }],
+      generationConfig: { thinkingConfig: { thinkingBudget: 0 } },
+    }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error("Erkennung (Gemini): " + (data.error?.message || `HTTP ${res.status}`));
+  const text = (data.candidates?.[0]?.content?.parts || []).map((p) => p.text).filter(Boolean).join(" ").trim();
+  if (!text) throw new Error("Gemini konnte die Skizze nicht erkennen.");
+  return text;
+}
+
+async function recognizeWithLMStudio(b64, extra) {
+  const body = {
+    messages: [{
+      role: "user",
+      content: [
+        { type: "text", text: recognizePrompt(extra) },
+        { type: "image_url", image_url: { url: "data:image/png;base64," + b64 } },
+      ],
+    }],
+    temperature: 0.2,
+    max_tokens: 1500,
+  };
+  if (settings.lmstudioModel) body.model = settings.lmstudioModel;
+  const res = await fetch("/lmstudio/v1/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const raw = await res.text();
+  let data = {};
+  try { data = JSON.parse(raw); } catch (_) {}
+  if (!res.ok || data.error) {
+    const msg = typeof data.error === "string" ? data.error : data.error?.message;
+    throw new Error("Erkennung (LM Studio): " + (msg || `HTTP ${res.status}`) +
+      " – Ist in LM Studio ein Modell mit Bildverständnis (Vision) geladen und der Server gestartet?");
+  }
+  // Denkende Modelle (z. B. Qwen) schreiben ihre Überlegungen in <think>…</think> – die entfernen
+  const text = (data.choices?.[0]?.message?.content || "").replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+  if (!text) throw new Error("LM Studio konnte die Skizze nicht erkennen.");
+  return text;
+}
+
+async function recognizeWithOllama(b64, extra) {
+  const res = await fetch("/ollama/api/generate", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model: settings.ollamaModel, prompt: recognizePrompt(extra), images: [b64], stream: false }),
+  });
+  const raw = await res.text();
+  let data = {};
+  try { data = JSON.parse(raw); } catch (_) {}
+  if (!res.ok || data.error) throw new Error("Erkennung (Ollama): " + (data.error || `HTTP ${res.status}`));
+  const text = (data.response || "").trim();
+  if (!text) throw new Error("Ollama konnte die Skizze nicht erkennen.");
+  return text;
+}
+
+async function generateDrawThings(_key, model, _prompt, b64) {
+  if (!ON_MAC_SERVER) {
+    throw new Error("Draw Things funktioniert nur, wenn die App über server.py auf dem Mac geöffnet ist (http://<Mac>.local:8000).");
+  }
+  const extra = $("prompt").value.trim();
+  setStatus("Skizze wird erkannt …");
+  const recognize = { ollama: recognizeWithOllama, lmstudio: recognizeWithLMStudio }[settings.recognizer] || recognizeWithGemini;
+  const subject = (await recognize(b64, extra)).replace(/^["'„]+|["'“]+$/g, "").replace(/\s+/g, " ");
+  setStatus(`Erkannt: ${subject} – Foto wird in Draw Things erzeugt …`);
+  const [width, height] = SIZES[state.aspect];
+  const body = {
+    prompt: `${subject}, professional photograph, photorealistic, real photo, highly detailed, sharp focus. ${STYLES[$("style").value]}`,
+    negative_prompt: DT_NEGATIVE,
+    init_images: [b64],
+    // Wie stark Draw Things von der Skizze abweichen darf (1 = komplett neu)
+    strength: $("fidelity").value === "layout" ? 0.72 : 0.88,
+    width,
+    height,
+    seed: -1,
+  };
+  if (model) body.model = model;
+  const res = await fetch("/sdapi/v1/img2img", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const raw = await res.text();
+  let data = {};
+  try { data = JSON.parse(raw); } catch (_) {}
+  if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
+  const b = data.images?.[0];
+  if (!b) throw new Error("Draw Things hat kein Bild geliefert.");
+  return { img: b.startsWith("data:") ? b : "data:image/png;base64," + b, text: "Erkannt: " + subject };
+}
+
 function setStatus(msg, isError = false) {
   $("status").textContent = msg;
   $("status").classList.toggle("error", isError);
@@ -316,7 +443,7 @@ async function generate() {
   if (state.busy) return;
   const provider = settings.provider;
   const key = settings.key(provider);
-  if (!key) {
+  if (!key && provider !== "drawthings") {
     setStatus("Bitte zuerst einen API-Schlüssel in den Einstellungen (⚙︎) eintragen.", true);
     openSettings();
     return;
@@ -329,7 +456,7 @@ async function generate() {
   setStatus("");
   const t0 = performance.now();
   try {
-    const fn = provider === "openai" ? generateOpenAI : generateGemini;
+    const fn = { openai: generateOpenAI, drawthings: generateDrawThings }[provider] || generateGemini;
     const { img, text } = await fn(key, settings.model(provider), buildPrompt(), sketchBase64());
     state.results.unshift(img);
     showResult(0);
@@ -399,7 +526,23 @@ function fillSettings(provider) {
   $("apiKey").value = settings.key(provider);
   $("model").value = settings.model(provider);
   $("providerHint").textContent = PROVIDER_HINTS[provider];
+  const dt = provider === "drawthings";
+  $("apiKeyLabel").hidden = dt;
+  $("dtOptions").hidden = !dt;
+  $("recognizer").value = settings.recognizer;
+  $("recogKey").value = settings.key("gemini");
+  $("ollamaModel").value = settings.ollamaModel;
+  $("lmstudioModel").value = settings.lmstudioModel;
+  updateRecognizerFields();
 }
+
+function updateRecognizerFields() {
+  const r = $("recognizer").value;
+  $("recogKeyLabel").hidden = r !== "gemini";
+  $("ollamaModelLabel").hidden = r !== "ollama";
+  $("lmstudioModelLabel").hidden = r !== "lmstudio";
+}
+$("recognizer").addEventListener("change", updateRecognizerFields);
 
 function openSettings() {
   fillSettings(settings.provider);
@@ -412,9 +555,16 @@ $("settings").addEventListener("close", () => {
   if ($("settings").returnValue !== "ok") return;
   const p = $("provider").value;
   settings.provider = p;
-  settings.setKey(p, $("apiKey").value.trim());
+  if (p === "drawthings") {
+    settings.recognizer = $("recognizer").value;
+    settings.setKey("gemini", $("recogKey").value.trim());
+    settings.ollamaModel = $("ollamaModel").value.trim();
+    settings.lmstudioModel = $("lmstudioModel").value.trim();
+  } else {
+    settings.setKey(p, $("apiKey").value.trim());
+  }
   settings.setModel(p, $("model").value.trim());
-  setStatus("Einstellungen gespeichert (" + (p === "openai" ? "OpenAI" : "Gemini") + ").");
+  setStatus("Einstellungen gespeichert (" + ({ openai: "OpenAI", drawthings: "Draw Things" }[p] || "Gemini") + ").");
 });
 
 // ---------- Start ----------
