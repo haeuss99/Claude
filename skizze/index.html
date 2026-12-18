@@ -51,7 +51,7 @@
     </div>
 
     <div class="prompt-row">
-      <textarea id="prompt" rows="2" placeholder="Optional – die KI erkennt das Motiv selbst. Zusatzwünsche z. B. „rote Rose mit Tautropfen, Morgenlicht“"></textarea>
+      <textarea id="prompt" rows="2" placeholder="Optional – die KI erkennt das Motiv selbst. Zusatzwünsche z. B. „mit Tautropfen, Morgenlicht“"></textarea>
     </div>
     <div class="options-row">
       <label>Stil
@@ -119,6 +119,20 @@
     <label>Modell
       <input type="text" id="model" autocomplete="off" />
     </label>
+    <div id="dtOptions" class="settings-form" hidden>
+      <label>Motiv erkennen mit
+        <select id="recognizer">
+          <option value="gemini">Gemini Flash (Google)</option>
+          <option value="ollama">Ollama (lokal auf dem Mac)</option>
+        </select>
+      </label>
+      <label id="recogKeyLabel">Gemini-Schlüssel
+        <input type="password" id="recogKey" autocomplete="off" placeholder="AIza…" />
+      </label>
+      <label id="ollamaModelLabel">Ollama-Modell (mit Bildverständnis)
+        <input type="text" id="ollamaModel" autocomplete="off" />
+      </label>
+    </div>
     <p class="hint" id="providerHint"></p>
     <p class="hint">Der Schlüssel wird nur lokal auf diesem Gerät gespeichert und direkt an den Anbieter gesendet.</p>
     <div class="dialog-actions">

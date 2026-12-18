@@ -10,6 +10,7 @@ Danach auf dem iPad die angezeigte Adresse in Safari öffnen.
 Optionen (Umgebungsvariablen):
   PORT=8000                               Port dieser App
   DRAW_THINGS_URL=http://127.0.0.1:7860   Adresse des Draw-Things-API-Servers
+  OLLAMA_URL=http://127.0.0.1:11434       Adresse von Ollama (optional, zum Erkennen der Skizze)
 """
 
 import http.server
@@ -22,6 +23,7 @@ import urllib.request
 
 PORT = int(os.environ.get("PORT", "8000"))
 DRAW_THINGS_URL = os.environ.get("DRAW_THINGS_URL", "http://127.0.0.1:7860").rstrip("/")
+OLLAMA_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 KEEPALIVE_SECONDS = 10  # hält die Verbindung offen, während Draw Things rechnet
 
@@ -35,7 +37,15 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         super().end_headers()
 
     def do_POST(self):
-        if not self.path.startswith("/sdapi/"):
+        if self.path.startswith("/sdapi/"):
+            target, name, hint = DRAW_THINGS_URL + self.path, "Draw Things", (
+                "Läuft Draw Things und ist der API-Server (HTTP) eingeschaltet?")
+            base = DRAW_THINGS_URL
+        elif self.path.startswith("/ollama/"):
+            target, name, hint = OLLAMA_URL + self.path[len("/ollama"):], "Ollama", (
+                "Ist Ollama installiert und gestartet?")
+            base = OLLAMA_URL
+        else:
             self.send_error(404)
             return
         length = int(self.headers.get("Content-Length", "0"))
@@ -45,7 +55,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
         def call_draw_things():
             req = urllib.request.Request(
-                DRAW_THINGS_URL + self.path,
+                target,
                 data=body,
                 headers={"Content-Type": "application/json"},
                 method="POST",
@@ -55,14 +65,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                     result["body"] = res.read()
             except urllib.error.HTTPError as err:
                 detail = err.read().decode("utf-8", "replace")[:500]
-                result["error"] = f"Draw Things meldet HTTP {err.code}: {detail}"
+                result["error"] = f"{name} meldet HTTP {err.code}: {detail}"
             except urllib.error.URLError as err:
-                result["error"] = (
-                    f"Draw Things nicht erreichbar unter {DRAW_THINGS_URL} ({err.reason}). "
-                    "Läuft Draw Things und ist der API-Server (HTTP) eingeschaltet?"
-                )
+                result["error"] = f"{name} nicht erreichbar unter {base} ({err.reason}). {hint}"
             except Exception as err:  # noqa: BLE001
-                result["error"] = f"Fehler bei Draw Things: {err}"
+                result["error"] = f"Fehler bei {name}: {err}"
 
         worker = threading.Thread(target=call_draw_things, daemon=True)
         worker.start()
@@ -111,6 +118,7 @@ def main():
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     print("Skizze → Foto läuft.")
     print(f"Draw Things wird erwartet unter: {DRAW_THINGS_URL}")
+    print(f"Ollama (optional) wird erwartet unter: {OLLAMA_URL}")
     print("Auf dem iPad in Safari öffnen (gleiches WLAN):")
     for addr in local_addresses():
         print(f"   http://{addr}:{PORT}")

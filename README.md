@@ -9,4 +9,5 @@
 1. In Draw Things den API-Server (HTTP, Port 7860) einschalten.
 2. Im Terminal auf dem Mac: `python3 skizze/server.py`
 3. Auf dem iPad (gleiches WLAN) die angezeigte Adresse öffnen, z. B. `http://Mac-Studio.local:8000`.
-4. Motiv ins Textfeld schreiben (am besten Englisch), Skizze zeichnen, „Foto erzeugen“.
+4. In ⚙︎ wählen, womit die Skizze erkannt wird: Gemini Flash (Schlüssel) oder Ollama (lokal, z. B. `ollama pull llama3.2-vision`).
+5. Skizze zeichnen, „Foto erzeugen“ – das Motiv wird automatisch erkannt.
