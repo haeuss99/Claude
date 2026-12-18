@@ -1,0 +1,16 @@
+{
+  "name": "Skizze → Foto",
+  "short_name": "Skizze→Foto",
+  "description": "Mit dem Apple Pencil skizzieren und daraus ein fotorealistisches Bild erzeugen.",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#16161a",
+  "theme_color": "#16161a",
+  "lang": "de",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

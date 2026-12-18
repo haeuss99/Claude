@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no" />
+<title>Skizze → Foto</title>
+<meta name="theme-color" content="#16161a" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+<meta name="apple-mobile-web-app-title" content="Skizze→Foto" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<link rel="icon" href="icons/icon-192.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+<header class="topbar">
+  <h1>Skizze → Foto</h1>
+  <button type="button" id="settingsBtn" class="icon-btn" aria-label="Einstellungen">⚙︎</button>
+</header>
+
+<main class="layout">
+  <!-- Zeichenbereich -->
+  <section class="pane">
+    <div class="toolbar">
+      <div class="group" role="group" aria-label="Werkzeug">
+        <button type="button" class="tool active" data-tool="pen" title="Stift">✏︎</button>
+        <button type="button" class="tool" data-tool="eraser" title="Radierer">⌫</button>
+      </div>
+      <div class="group" role="group" aria-label="Farbe" id="colors">
+        <button type="button" class="swatch active" data-color="#111111" style="--c:#111111" aria-label="Schwarz"></button>
+        <button type="button" class="swatch" data-color="#8a8a8a" style="--c:#8a8a8a" aria-label="Grau"></button>
+        <button type="button" class="swatch" data-color="#c0392b" style="--c:#c0392b" aria-label="Rot"></button>
+        <button type="button" class="swatch" data-color="#2471a3" style="--c:#2471a3" aria-label="Blau"></button>
+        <button type="button" class="swatch" data-color="#229954" style="--c:#229954" aria-label="Grün"></button>
+        <button type="button" class="swatch" data-color="#b9770e" style="--c:#b9770e" aria-label="Braun"></button>
+      </div>
+      <label class="group size">
+        <span>Stärke</span>
+        <input type="range" id="size" min="1" max="40" value="5" />
+      </label>
+      <div class="group">
+        <button type="button" id="undoBtn" title="Rückgängig">↶</button>
+        <button type="button" id="redoBtn" title="Wiederholen">↷</button>
+        <button type="button" id="clearBtn" title="Alles löschen">🗑</button>
+      </div>
+    </div>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <canvas id="sketch"></canvas>
+    </div>
+
+    <div class="prompt-row">
+      <textarea id="prompt" rows="2" placeholder="Was zeigt die Skizze? z. B. „Alte Steinbrücke über den Neckar im Herbst, Morgennebel“"></textarea>
+    </div>
+    <div class="options-row">
+      <label>Stil
+        <select id="style">
+          <option value="photo">Foto (allgemein)</option>
+          <option value="landscape">Landschaft</option>
+          <option value="portrait">Porträt</option>
+          <option value="product">Produktfoto</option>
+          <option value="architecture">Architektur</option>
+          <option value="macro">Makro</option>
+          <option value="night">Nacht / Langzeitbelichtung</option>
+          <option value="bw">Schwarzweiß-Film</option>
+        </select>
+      </label>
+      <label>Format
+        <select id="aspect">
+          <option value="1:1">1:1</option>
+          <option value="3:2" selected>3:2 quer</option>
+          <option value="2:3">2:3 hoch</option>
+        </select>
+      </label>
+      <label class="check">
+        <input type="checkbox" id="penOnly" checked /> Nur Pencil
+      </label>
+      <button type="button" id="generateBtn" class="primary">Foto erzeugen</button>
+    </div>
+  </section>
+
+  <!-- Ergebnis -->
+  <section class="pane result-pane">
+    <div class="result-box" id="resultBox">
+      <p class="placeholder" id="placeholder">Hier erscheint das generierte Foto.</p>
+      <img id="resultImg" alt="Generiertes Bild" hidden />
+      <div class="spinner" id="spinner" hidden><div></div><span>Wird erzeugt …</span></div>
+    </div>
+    <p class="status" id="status"></p>
+    <div class="result-actions">
+      <button type="button" id="saveBtn" disabled>Sichern / Teilen</button>
+      <button type="button" id="againBtn" disabled>Neue Variante</button>
+    </div>
+    <div class="history" id="history"></div>
+  </section>
+</main>
+
+<!-- Einstellungen -->
+<dialog id="settings">
+  <form method="dialog" class="settings-form">
+    <h2>Einstellungen</h2>
+    <label>Anbieter
+      <select id="provider">
+        <option value="gemini">Google Gemini</option>
+        <option value="openai">OpenAI</option>
+      </select>
+    </label>
+    <label>API-Schlüssel
+      <input type="password" id="apiKey" autocomplete="off" placeholder="Schlüssel einfügen" />
+    </label>
+    <label>Modell
+      <input type="text" id="model" autocomplete="off" />
+    </label>
+    <p class="hint" id="providerHint"></p>
+    <p class="hint">Der Schlüssel wird nur lokal auf diesem Gerät gespeichert und direkt an den Anbieter gesendet.</p>
+    <div class="dialog-actions">
+      <button value="cancel" type="submit">Abbrechen</button>
+      <button value="ok" type="submit" class="primary" id="saveSettings">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
+<script src="app.js"></script>
+</body>
+</html>
