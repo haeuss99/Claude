@@ -10,11 +10,17 @@ const PROVIDER_HINTS = {
 };
 
 const BASE_PROMPT =
-  "Transform this rough hand-drawn sketch into a single photorealistic photograph. " +
-  "Keep the composition, perspective, proportions and placement of all objects exactly as drawn. " +
-  "Interpret the lines as real objects with realistic materials, textures, lighting, shadows and depth of field. " +
-  "Use the colors of the sketch only as hints for the real colors. " +
-  "The result must not contain any sketch lines, pencil strokes, paper texture, text, watermark or border.";
+  "The attached image is a simple hand-drawn sketch made with a pencil on a tablet. " +
+  "First recognize what the sketch depicts (for example a rose, a cat, a car, a house). " +
+  "Then reply with one short German sentence naming what you recognized, starting with \"Erkannt:\". " +
+  "Then generate a brand-new, real photograph of that subject, as a professional photographer would shoot it. " +
+  "The output must look like a genuine camera photo: real materials, natural textures, realistic light and shadows, depth of field. " +
+  "It must NOT look like a drawing: no sketch lines, no outlines, no pencil strokes, no paper, no white drawing background, no text, no watermark, no border. ";
+
+const FIDELITY = {
+  free: "Treat the sketch only as an idea of the subject. Choose an attractive, natural composition and background yourself.",
+  layout: "Keep roughly the same composition: subject position, size, viewing angle and arrangement as in the sketch, but replace everything with real photographic content and a fitting real background.",
+};
 
 const STYLES = {
   photo: "Shot on a full-frame camera with a 35mm lens, natural light, high detail.",
@@ -241,8 +247,8 @@ window.addEventListener("resize", fitCanvas);
 // ---------- Bildgenerierung ----------
 function buildPrompt() {
   const desc = $("prompt").value.trim();
-  let text = BASE_PROMPT + " " + STYLES[$("style").value];
-  if (desc) text += " Scene description (may be in German): " + desc;
+  let text = BASE_PROMPT + FIDELITY[$("fidelity").value] + " " + STYLES[$("style").value];
+  if (desc) text += " Additional wishes from the user (in German), follow them: " + desc;
   return text;
 }
 
@@ -267,11 +273,11 @@ async function generateGemini(key, model, prompt, b64) {
   if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
   const cand = data.candidates?.[0];
   const parts = cand?.content?.parts || [];
+  const text = parts.map((p) => p.text).filter(Boolean).join(" ").trim();
   for (const part of parts) {
     const img = part.inlineData || part.inline_data;
-    if (img?.data) return `data:${img.mimeType || img.mime_type || "image/png"};base64,${img.data}`;
+    if (img?.data) return { img: `data:${img.mimeType || img.mime_type || "image/png"};base64,${img.data}`, text };
   }
-  const text = parts.map((p) => p.text).filter(Boolean).join(" ");
   throw new Error(text || `Kein Bild erhalten (${cand?.finishReason || data.promptFeedback?.blockReason || "unbekannt"})`);
 }
 
@@ -291,7 +297,7 @@ async function generateOpenAI(key, model, prompt, b64) {
   if (!res.ok) throw new Error(data.error?.message || `HTTP ${res.status}`);
   const b = data.data?.[0]?.b64_json;
   if (!b) throw new Error("Kein Bild erhalten");
-  return "data:image/png;base64," + b;
+  return { img: "data:image/png;base64," + b, text: "" };
 }
 
 function setStatus(msg, isError = false) {
@@ -324,11 +330,13 @@ async function generate() {
   const t0 = performance.now();
   try {
     const fn = provider === "openai" ? generateOpenAI : generateGemini;
-    const img = await fn(key, settings.model(provider), buildPrompt(), sketchBase64());
+    const { img, text } = await fn(key, settings.model(provider), buildPrompt(), sketchBase64());
     state.results.unshift(img);
     showResult(0);
     renderHistory();
-    setStatus(`Fertig in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
+    const secs = ((performance.now() - t0) / 1000).toFixed(1);
+    const recognized = (text.match(/Erkannt:[^\n]*/) || [""])[0];
+    setStatus(recognized ? `${recognized} (${secs} s)` : `Fertig in ${secs} s`);
   } catch (err) {
     setStatus("Fehler: " + err.message, true);
   } finally {

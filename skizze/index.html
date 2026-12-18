@@ -51,7 +51,7 @@
     </div>
 
     <div class="prompt-row">
-      <textarea id="prompt" rows="2" placeholder="Was zeigt die Skizze? z. B. „Alte Steinbrücke über den Neckar im Herbst, Morgennebel“"></textarea>
+      <textarea id="prompt" rows="2" placeholder="Optional – die KI erkennt das Motiv selbst. Zusatzwünsche z. B. „rote Rose mit Tautropfen, Morgenlicht“"></textarea>
     </div>
     <div class="options-row">
       <label>Stil
@@ -64,6 +64,12 @@
           <option value="macro">Makro</option>
           <option value="night">Nacht / Langzeitbelichtung</option>
           <option value="bw">Schwarzweiß-Film</option>
+        </select>
+      </label>
+      <label>Skizze
+        <select id="fidelity">
+          <option value="free" selected>nur als Idee</option>
+          <option value="layout">Bildaufbau übernehmen</option>
         </select>
       </label>
       <label>Format
