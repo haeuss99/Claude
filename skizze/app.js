@@ -405,15 +405,23 @@ async function generateDrawThings(_key, model, _prompt, b64) {
   const body = {
     prompt: `${subject}, professional photograph, photorealistic, real photo, highly detailed, sharp focus. ${STYLES[$("style").value]}`,
     negative_prompt: DT_NEGATIVE,
-    init_images: [b64],
-    // Wie stark Draw Things von der Skizze abweichen darf (1 = komplett neu)
-    strength: $("fidelity").value === "layout" ? 0.72 : 0.88,
     width,
     height,
     seed: -1,
   };
+  // „nur als Idee“: Foto nur aus der erkannten Beschreibung (txt2img).
+  // „Bildaufbau übernehmen“: Skizze als Vorlage (img2img), aber stark verändern,
+  // sonst kommt wieder eine Strichzeichnung heraus.
+  const useSketch = $("fidelity").value === "layout";
+  if (useSketch) {
+    body.init_images = [b64];
+    body.strength = 0.93; // Draw Things
+    body.denoising_strength = 0.93; // A1111-Schreibweise
+  } else {
+    body.strength = 1; // reine Bilderzeugung, falls Draw Things noch eine Vorlage im Canvas hat
+  }
   if (model) body.model = model;
-  const res = await fetch("/sdapi/v1/img2img", {
+  const res = await fetch(useSketch ? "/sdapi/v1/img2img" : "/sdapi/v1/txt2img", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
