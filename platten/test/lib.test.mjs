@@ -31,6 +31,13 @@ test("Filtern und Sortieren", () => {
   assert.equal(L.groupOf(all[1], "artist"), "A");
   assert.equal(L.groupOf(all[0], "year"), "1960er");
 });
+test("Nach Wert sortieren: teuerste zuerst, ohne Preis ans Ende", () => {
+  const mk = (id, artist) => ({ id, artist, title: "x", year: 1980, kinds: [], genres: [] });
+  const p = { 1: 5, 3: 40.5 };
+  const out = L.filterItems([mk(1, "A"), mk(2, "B"), mk(3, "C")], { sort: "value", priceOf: (a) => p[a.id] || 0 });
+  assert.deepEqual(out.map((a) => a.id), [3, 1, 2]);
+  assert.equal(L.groupOf(out[0], "value"), "");
+});
 test("Links", () => {
   assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
   assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");

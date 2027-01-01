@@ -56,7 +56,7 @@ export function toItem(info, entry = {}) {
   };
 }
 
-export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist" }) {
+export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist", priceOf = () => 0 }) {
   const words = fold(q).split(/\s+/).filter(Boolean);
   const out = items.filter((a) => {
     if (kind && !a.kinds.includes(kind)) return false;
@@ -69,16 +69,20 @@ export function filterItems(items, { q = "", kind = "", genre = "", sort = "arti
     sortName(a.artist).localeCompare(sortName(b.artist), "de") || (a.year || 9999) - (b.year || 9999) || a.title.localeCompare(b.title, "de");
   if (sort === "year") return out.sort((a, b) => (a.year || 9999) - (b.year || 9999) || byArtist(a, b));
   if (sort === "added") return out.sort((a, b) => Date.parse(b.added) - Date.parse(a.added));
+  // Teuerste zuerst; ohne bekannten Preis (0) ans Ende.
+  if (sort === "value") return out.sort((a, b) => priceOf(b) - priceOf(a) || byArtist(a, b));
   return out.sort(byArtist);
 }
 
 /** Überschrift der Trennkarte, unter der ein Album steht. */
 export function groupOf(a, sort) {
-  if (sort === "added") return "";
+  if (sort === "added" || sort === "value") return "";
   if (sort === "year") return a.year ? Math.floor(a.year / 10) * 10 + "er" : "Ohne Jahr";
   const c = sortName(a.artist)[0] || "#";
   return /[a-z]/.test(c) ? c.toUpperCase() : "#";
 }
+
+export const euro = (v) => v.toLocaleString("de", { style: "currency", currency: "EUR" });
 
 /** UPC (12-stellig) und EAN (13-stellig, führende 0) sind derselbe Code. */
 export function barcodeVariants(code) {

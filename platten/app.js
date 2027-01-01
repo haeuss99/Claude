@@ -1,6 +1,6 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
-  isBarcode, rankResults, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
+  isBarcode, rankResults, euro, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
 } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
@@ -74,7 +74,7 @@ async function discogs(path, { method = "GET", token = cfg.token, retry = true }
   }
   if (res.status === 401) throw new Error("Discogs hat den Token abgelehnt.");
   if (res.status === 429) throw new Error("Zu viele Anfragen an Discogs. Bitte eine Minute warten.");
-  if (!res.ok) throw new Error(`Discogs meldet Fehler ${res.status}.`);
+  if (!res.ok) throw Object.assign(new Error(`Discogs meldet Fehler ${res.status}.`), { status: res.status });
   return res.status === 204 ? null : res.json();
 }
 
@@ -114,10 +114,61 @@ async function runSync() {
     saveItems();
     $("syncMsg").textContent = "";
     render();
+    if (view.sort === "value") loadPrices();
   } catch (e) {
     $("syncMsg").textContent = (items.length ? "Gespeicherter Stand. " : "") + e.message;
     if (!items.length) render();
   }
+}
+
+// ---------- Preise ----------
+
+// Die Sammlungsliste enthält keine Preise, deshalb wird jedes Album einzeln abgefragt.
+// Discogs erlaubt 60 Anfragen pro Minute; der Abstand lässt Luft fürs Scannen nebenher.
+const PRICE_GAP = 1500;
+const PRICE_AGE = 30 * 864e5;
+let prices = {}; // Release-Nummer -> { v: niedrigster Angebotspreis in Euro (0 = kein Angebot), t: Zeitpunkt }
+let pricing = false;
+
+const priceOf = (a) => prices[a.id]?.v || 0;
+const savePrices = () => kvSet("prices", prices);
+function setPrice(r) { prices[r.id] = { v: r.lowest_price || 0, t: r.fetched }; }
+
+async function loadPrices() {
+  if (pricing) return;
+  pricing = true;
+  const user = cfg.user;
+  const active = () => view.sort === "value" && cfg.token && user === cfg.user && !document.hidden;
+  const redraw = () => { const y = scrollY; render(); scrollTo(0, y); };
+  const tried = new Set();
+  let error = "";
+  try {
+    while (active()) {
+      const ids = [...new Set(items.map((a) => a.id))].filter((id) => !tried.has(id) && !(Date.now() - prices[id]?.t < PRICE_AGE));
+      if (!ids.length) break;
+      $("syncMsg").textContent = `Preise werden geladen, noch ${ids.length} ${ids.length === 1 ? "Album" : "Alben"} …`;
+      tried.add(ids[0]);
+      let r = await kvGet("release:" + ids[0]);
+      const cached = r && Date.now() - r.fetched < PRICE_AGE;
+      if (!cached) {
+        try {
+          r = { ...(await discogs(`/releases/${ids[0]}?curr_abbr=EUR`)), fetched: Date.now() };
+        } catch (e) {
+          if (e.status !== 404) throw e;
+          r = { id: ids[0], fetched: Date.now() }; // bei Discogs gelöschter Eintrag
+        }
+      }
+      if (user !== cfg.user) break;
+      setPrice(r);
+      if (tried.size % 10 === 0) { savePrices(); redraw(); }
+      if (!cached) await new Promise((ok) => setTimeout(ok, PRICE_GAP));
+    }
+  } catch (e) { error = e.message; }
+  pricing = false;
+  if (user !== cfg.user) return;
+  savePrices();
+  $("syncMsg").textContent = error && "Preise unvollständig. " + error;
+  redraw();
 }
 
 function coverEl(src, artist, title) {
@@ -140,7 +191,7 @@ function render() {
   $("genre").replaceChildren(h("option", { value: "" }, "Alle Genres"), ...genres.map((g) => h("option", { value: g }, `${g} (${tally.get(g)})`)));
   $("genre").value = view.genre;
 
-  const list = filterItems(items, view);
+  const list = filterItems(items, { ...view, priceOf });
   const nodes = [];
   let group = "";
   for (const a of list) {
@@ -153,7 +204,7 @@ function render() {
         coverEl(a.cover, a.artist, a.title),
         h("span", { className: "c-title" }, a.title),
         h("span", { className: "c-artist" }, a.artist),
-        h("span", { className: "c-meta" }, [kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "))));
+        h("span", { className: "c-meta" }, [view.sort === "value" && (priceOf(a) ? "ab " + euro(priceOf(a)) : prices[a.id] ? "kein Angebot" : "Preis folgt"), kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "))));
   }
   if (!nodes.length) {
     nodes.push(h("p", { className: "empty" },
@@ -178,7 +229,7 @@ function setSegment(el, v) {
 
 $("q").addEventListener("input", (e) => { view.q = e.target.value; render(); });
 $("genre").addEventListener("change", (e) => { view.genre = e.target.value; render(); });
-$("sort").addEventListener("change", (e) => { view.sort = e.target.value; cfg.set("sort", view.sort); render(); });
+$("sort").addEventListener("change", (e) => { view.sort = e.target.value; cfg.set("sort", view.sort); render(); if (view.sort === "value") loadPrices(); });
 segment($("kindSeg"), (v) => { view.kind = v; render(); });
 
 // ---------- Fenster (Details, Hinzufügen, Einstellungen) ----------
@@ -261,6 +312,8 @@ async function openDetail(a) {
     try {
       r = { ...(await discogs(`/releases/${a.id}?curr_abbr=EUR`)), fetched: Date.now() };
       kvSet(key, r);
+      setPrice(r);
+      savePrices();
     } catch (e) {
       r = old;
       if (!r) more.replaceChildren(facts(a, {}), h("p", { className: "hint" }, e.message));
@@ -277,7 +330,7 @@ function facts(a, r) {
     ["Land", r.country],
     ["Genre", a.genres.join(", ")],
     ["Bewertung", r.community?.rating?.count ? `${r.community.rating.average.toLocaleString("de")} von 5 (${r.community.rating.count} Stimmen)` : ""],
-    ["Angebote ab", r.lowest_price ? r.lowest_price.toLocaleString("de", { style: "currency", currency: "EUR" }) : ""],
+    ["Angebote ab", r.lowest_price ? euro(r.lowest_price) : ""],
     ["Hinzugefügt", new Date(a.added).toLocaleDateString("de")],
   ];
   return h("dl", {}, rows.filter((x) => x[1]).map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v)))));
@@ -678,6 +731,8 @@ async function addRelease(id, title, btn) {
   try {
     const r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
     kvSet("release:" + id, r);
+    setPrice(r);
+    savePrices();
     if (!items.some((a) => a.instance === entry.instance_id)) items.push(toItem(r, { instance_id: entry.instance_id }));
     saveItems();
     render();
@@ -706,6 +761,7 @@ $("reload").addEventListener("click", async () => {
 $("logout").addEventListener("click", async () => {
   for (const k of ["token", "user", "gemini", "geminiModel"]) cfg.set(k, "");
   items = [];
+  prices = {};
   await kv("readwrite", (s) => s.clear());
   closeLayer($("settings"));
   start();
@@ -737,6 +793,7 @@ async function start() {
   if (!ready) return;
   $("sort").value = view.sort;
   items = (await kvGet("items")) || [];
+  prices = (await kvGet("prices")) || {};
   const s = sync();
   render();
   await s;
