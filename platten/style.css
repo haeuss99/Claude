@@ -172,6 +172,13 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 .later-info img { width: 130px; border-radius: 4px; flex: none; }
 .later-info p { overflow-wrap: anywhere; margin-bottom: 4px; }
 .later-info .btn { padding: 0; border: 0; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.pick { min-height: 40px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 6px; background: var(--card); text-align: left; overflow-wrap: anywhere; line-height: 1.25; }
+.pick[aria-pressed=true] { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+#coverInfo { align-items: flex-start; }
+#coverInfo img { width: 104px; }
+#coverText { font-size: .9rem; color: var(--dim); }
+#coverText:empty { display: none; }
 .res-msg { padding: 14px 0; color: var(--dim); }
 .results ul { list-style: none; padding: 0; }
 .results li { border-top: 1px solid var(--line); }

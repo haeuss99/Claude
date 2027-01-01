@@ -16,7 +16,7 @@
 ### Plattenregal einrichten
 
 1. Auf [discogs.com/settings/developers](https://www.discogs.com/settings/developers) einen persönlichen Token erzeugen und in der App eintragen (einmal pro Gerät).
-2. Für den Cover-Scan in den Einstellungen der App einen Gemini-Schlüssel von [aistudio.google.com](https://aistudio.google.com/apikey) eintragen.
+2. Für den Cover-Scan in den Einstellungen der App einen Gemini-Schlüssel von [aistudio.google.com](https://aistudio.google.com/apikey) eintragen. Für deutlich mehr Treffer zusätzlich einen Schlüssel für die Google Cloud Vision API (Bildersuche).
 3. Optional: Client-ID und Secret von [developer.tidal.com](https://developer.tidal.com/dashboard) eintragen, dann öffnet der Tidal-Link direkt das Album.
 
 Die Alben liegen in der Sammlung des Discogs-Kontos, dadurch sind alle Geräte synchron. Token und Schlüssel bleiben auf dem Gerät. Tests: `node --test platten/test/lib.test.mjs`

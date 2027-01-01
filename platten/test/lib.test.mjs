@@ -87,6 +87,19 @@ test("Mac erkennen", () => {
   assert.ok(!L.isMac({ platform: "iPhone", maxTouchPoints: 5 }));
   assert.equal(L.tidalAppUrl("42"), "tidal://album/42");
 });
+test("Bildersuche auswerten", () => {
+  const r = L.webHints({ bestGuessLabels: [{ label: "neu lp" }], webEntities: [{ description: "Neu!" }, {}],
+    pagesWithMatchingImages: [{ url: "https://www.discogs.com/de/release/123-Neu-Neu", pageTitle: "<b>Neu!</b> - Neu!" },
+      { url: "https://www.discogs.com/Neu-Neu/master/45?x=1" }, { url: "https://discogs.com/artist/9" }, { url: "https://www.discogs.com/release/123" }] });
+  assert.deepEqual(r.discogs, [{ type: "release", id: "123" }, { type: "master", id: "45" }]);
+  assert.deepEqual(r.hints, ["neu lp", "Neu! - Neu!", "Neu!"]);
+  assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [] });
+});
+test("Cover-Antwort lesen", () => {
+  const r = L.readCoverAnswer('```json\n{"text":["NEU!",5],"catno":"","albums":[{"artist":"Neu!","title":"Neu! 75"},{"artist":"NEU","title":"neu 75"},{"artist":"","title":""}]}\n```');
+  assert.deepEqual(r, { text: ["NEU!"], catno: "", albums: [{ artist: "Neu!", title: "Neu! 75" }] });
+  assert.deepEqual(L.readCoverAnswer("keine Ahnung"), { text: [], catno: "", albums: [] });
+});
 test("Gemini-Modellwahl", () => {
   const m = (n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] });
   assert.deepEqual(L.pickFlashModels([m("gemini-2.5-flash"), m("gemini-3.5-flash-lite"), m("gemini-3.8-flash"), m("gemini-3.1-flash-image"), m("gemini-3-flash-preview")]),

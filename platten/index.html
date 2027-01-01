@@ -114,6 +114,10 @@
       <img id="laterPhoto" alt="Foto vom Scannen" />
       <div><p id="laterText"></p><button type="button" class="btn danger" id="laterDrop">Von der Liste nehmen</button></div>
     </div>
+    <div id="coverInfo" class="later-info" hidden>
+      <img id="coverPhoto" alt="Dein Foto" />
+      <div><p id="coverText"></p><div id="coverPicks" class="picks" role="group" aria-label="Vorschläge"></div></div>
+    </div>
     <div class="seg" id="fmtSeg" role="group" aria-label="Format">
       <button type="button" data-v="" aria-pressed="true">Alle</button>
       <button type="button" data-v="Vinyl" aria-pressed="false">LP</button>
@@ -146,6 +150,9 @@
     <p>Zum Erkennen wird das Foto an Google Gemini geschickt. Dafür brauchst du einen API-Schlüssel von <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>. Barcode und Suche funktionieren auch ohne.</p>
     <label for="geminiKey">Gemini-Schlüssel</label>
     <input id="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <label for="visionKey">Schlüssel für die Google-Bildersuche (empfohlen)</label>
+    <input id="visionKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <p>Damit sucht die App dein Foto im Internet und findet auch unbekannte Cover oder solche ohne Text. Den Schlüssel gibt es in der <a href="https://console.cloud.google.com/apis/library/vision.googleapis.com" target="_blank" rel="noopener">Google Cloud Console</a> (Cloud Vision API).</p>
     <h3>Tidal</h3>
     <p>Mit deinem Zugang von <a href="https://developer.tidal.com/dashboard" target="_blank" rel="noopener">developer.tidal.com</a> öffnet der Tidal-Link direkt das Album statt der Suche.</p>
     <label for="tidalId">Client-ID</label>

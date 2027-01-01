@@ -174,6 +174,51 @@ export const plainNotes = (s) =>
     .replace(/\[\/?(?:url|b|i|u)(?:=[^\]]*)?\]/gi, "")
     .trim();
 
+/** Brauchbares aus der Google-Bildersuche: Discogs-Seiten und Titel der Fundstellen. */
+export function webHints(web) {
+  const pages = web?.pagesWithMatchingImages || [];
+  const discogs = [];
+  for (const p of pages) {
+    const m = /discogs\.com\/(?:[^?#]*\/)?(release|master)\/(?:view\/)?(\d+)/.exec(p.url || "");
+    if (m && !discogs.some((d) => d.id === m[2])) discogs.push({ type: m[1], id: m[2] });
+  }
+  const plain = (s) => String(s || "").replace(/<[^>]*>/g, "").trim();
+  const hints = [
+    ...(web?.bestGuessLabels || []).map((l) => plain(l.label)),
+    ...pages.slice(0, 12).map((p) => plain(p.pageTitle)),
+    ...(web?.webEntities || []).slice(0, 8).map((e) => plain(e.description)),
+  ].filter(Boolean);
+  return { discogs, hints: [...new Set(hints)] };
+}
+
+/** Antwort der KI in eine saubere Form bringen, auch wenn sie in ```json … ``` steckt. */
+export function readCoverAnswer(text) {
+  let d = {};
+  try { d = JSON.parse(/[{[][\s\S]*[}\]]/.exec(text)?.[0] || "{}"); } catch { /* leer lassen */ }
+  if (Array.isArray(d)) d = d[0] || {};
+  const str = (v) => (typeof v === "string" ? v.trim() : "");
+  return {
+    text: (Array.isArray(d.text) ? d.text : []).map(str).filter(Boolean),
+    catno: str(d.catno),
+    albums: uniqueAlbums((Array.isArray(d.albums) ? d.albums : []).map((a) => ({ artist: str(a?.artist), title: str(a?.title) }))),
+  };
+}
+
+export function uniqueAlbums(list) {
+  const seen = new Set();
+  return list.filter((a) => {
+    const key = words(a.artist) + "|" + words(a.title);
+    if (key === "|" || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Discogs-Suchen für einen Albumvorschlag, von streng nach locker. */
+export const albumQueries = ({ artist, title }) =>
+  artist && title ? [{ artist, release_title: title }, { q: `${artist} ${title}` }, { q: `${artist} ${baseTitle(title)}` }]
+    : [{ q: artist || title }];
+
 /** Neueste stabile Flash-Modelle zuerst; so bleibt die App benutzbar, wenn Google alte abschaltet. */
 export function pickFlashModels(models) {
   return (models || [])
