@@ -89,10 +89,15 @@
       <video id="video" playsinline muted autoplay></video>
       <div id="frame" class="frame"></div>
     </div>
+    <div id="lastLine" class="last-line" hidden>
+      <p id="lastText" role="status"></p>
+      <button type="button" class="btn" id="undo">Rückgängig</button>
+    </div>
     <p id="camMsg" class="cam-msg" role="status"></p>
     <div class="cam-actions">
       <button type="button" class="shutter" id="shutter" aria-label="Cover aufnehmen"></button>
       <label class="btn" id="photoLabel">Foto wählen<input type="file" id="photo" accept="image/*" /></label>
+      <button type="button" class="btn" id="series" aria-pressed="false">Serie aus</button>
       <button type="button" class="btn" id="torch" hidden>Licht</button>
     </div>
   </div>
@@ -126,6 +131,9 @@
     <p>Zum Erkennen wird das Foto an Google Gemini geschickt. Dafür brauchst du einen API-Schlüssel von <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>. Barcode und Suche funktionieren auch ohne.</p>
     <label for="geminiKey">Gemini-Schlüssel</label>
     <input id="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <h3>Serienmodus</h3>
+    <p>Mit „Serie an“ im Barcode-Scanner werden eindeutige Treffer ohne Nachfrage hinzugefügt.</p>
+    <label class="check-row"><input type="checkbox" id="seriesFirst" /><span>Auch bei mehreren Ausgaben desselben Albums nicht fragen und die erste nehmen (Deutschland, dann Europa)</span></label>
     <h3>Discogs</h3>
     <p>Angemeldet als <strong id="who"></strong>. Ob andere deine Sammlung sehen können, stellst du in den <a href="https://www.discogs.com/settings/privacy" target="_blank" rel="noopener">Discogs-Privatsphäre-Einstellungen</a> ein.</p>
     <div class="row">

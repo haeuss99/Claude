@@ -38,6 +38,15 @@ test("Nach Wert sortieren: teuerste zuerst, ohne Preis ans Ende", () => {
   assert.deepEqual(out.map((a) => a.id), [3, 1, 2]);
   assert.equal(L.groupOf(out[0], "value"), "");
 });
+test("Serienmodus fügt nur Eindeutiges hinzu", () => {
+  const a = { id: 1, master_id: 9 }, b = { id: 2, master_id: 9 }, c = { id: 3, master_id: 8 }, d = { id: 4, master_id: 0 };
+  assert.equal(L.autoPick([], true), null);
+  assert.equal(L.autoPick([a], false), a);
+  assert.equal(L.autoPick([a, b], false), null);
+  assert.equal(L.autoPick([a, b], true), a);
+  assert.equal(L.autoPick([a, c], true), null);
+  assert.equal(L.autoPick([d, { ...d, id: 5 }], true), null);
+});
 test("Links", () => {
   assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
   assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");

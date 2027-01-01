@@ -100,6 +100,16 @@ export function rankResults(results) {
   return results.map((r, i) => [score(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 }
 
+/**
+ * Welcher Treffer darf ohne Nachfrage in die Sammlung? Nur ein einziger,
+ * oder mit anyPressing der erste, wenn alle zum selben Album (master_id) gehören.
+ */
+export function autoPick(ranked, anyPressing) {
+  if (ranked.length === 1) return ranked[0];
+  const master = ranked[0]?.master_id;
+  return anyPressing && master && ranked.every((r) => r.master_id === master) ? ranked[0] : null;
+}
+
 export const tidalUrl = (a) =>
   "https://tidal.com/search?q=" + encodeURIComponent((/^various$/i.test(a.artist) ? "" : a.artist + " ") + a.title);
 export const discogsUrl = (id) => "https://www.discogs.com/release/" + Number(id);

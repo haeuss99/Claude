@@ -127,8 +127,14 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 .square .frame { width: min(86cqw, 90cqh); height: auto; aspect-ratio: 1; border-radius: 3px; }
 /* Beim Cover wird genau das mittlere Quadrat aufgenommen, also alles zeigen. */
 .square .stage video { width: min(86cqw, 90cqh); height: min(86cqw, 90cqh); inset: auto; }
+.last-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 16px; background: #20262d; min-height: 64px; }
+.last-line p { overflow-wrap: anywhere; line-height: 1.3; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.last-line .btn { background: #07090b; border-color: #47515c; color: #fff; }
+.cam-actions #series[aria-pressed=true] { background: #9db4ff; border-color: #9db4ff; color: #0c1634; }
+.check-row { display: flex; gap: 12px; align-items: flex-start; font-weight: 400; padding: 10px 0; }
+.check-row input { min-height: 0 !important; width: 24px !important; height: 24px; flex: none; margin: 0; accent-color: var(--accent); }
 .cam-msg { text-align: center; padding: 14px 20px 0; min-height: 3.9em; }
-.cam-actions { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 6px 16px calc(18px + env(safe-area-inset-bottom)); }
+.cam-actions { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 6px 12px calc(18px + env(safe-area-inset-bottom)); }
 .cam-actions .btn { background: #20262d; border-color: #47515c; color: #fff; margin: 0; position: relative; }
 .cam-actions input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer; }
 .cam-actions .btn:focus-within { outline: 3px solid #9db4ff; }

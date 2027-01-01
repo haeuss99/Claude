@@ -1,6 +1,6 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
-  isBarcode, rankResults, euro, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
+  isBarcode, rankResults, autoPick, euro, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
 } from "./lib.js";
 
 const $ = (id) => document.getElementById(id);
@@ -452,6 +452,15 @@ async function scanLoop() {
         if (doneCode && code === doneCode) doneSeen = Date.now();
         else if (Date.now() - doneSeen > 800) doneCode = "";
         hint(doneCode ? "Bereit für die nächste" : "Barcode in den Rahmen halten, etwa 20 cm Abstand");
+        if (code && code !== doneCode && code === last && series()) {
+          doneCode = code;
+          hint("Wird gesucht …");
+          await seriesAdd(code, run);
+          if (run !== scanRun) return;
+          doneSeen = Date.now();
+          last = "";
+          continue;
+        }
         if (code && code !== doneCode && code === last) { // zweimal gleich gelesen = sicher
           doneCode = code;
           searchBarcode(code);
@@ -483,6 +492,9 @@ const TITLES = { barcode: "Barcode scannen", cover: "Cover scannen", text: "Albu
 function openAdd(m) {
   mode = m;
   doneCode = "";
+  added = 0;
+  setLast("");
+  if (m === "barcode" && series()) wakeSound();
   openLayer($("add"), $("addTitle"));
   if (m === "text") {
     $("addQ").value = "";
@@ -509,6 +521,8 @@ function showCamera() {
   $("camView").classList.toggle("square", mode === "cover");
   $("shutter").hidden = mode !== "cover";
   $("shutter").disabled = false;
+  $("series").hidden = mode !== "barcode";
+  showSeries();
   $("camMsg").textContent = "Kamera startet …";
   if (mode === "barcode") { scanLoop(); return; }
   const run = ++scanRun;
@@ -674,25 +688,13 @@ $("searchForm").addEventListener("submit", (e) => {
 
 /** Suchen der Reihe nach probieren, bis eine etwas findet. */
 async function runSearch(queries) {
-  lastQueries = queries;
   const run = ++searchRun;
+  lastQueries = queries;
   showResultList([], true);
   $("resMsg").textContent = "Discogs wird durchsucht …";
   try {
-    let results = [];
-    for (const q of queries) {
-      const params = new URLSearchParams({ type: "release", per_page: "50" });
-      for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
-      if (fmt) params.set("format", fmt);
-      results = (await discogs("/database/search?" + params)).results || [];
-      if (run !== searchRun) return;
-      if (results.length) break;
-    }
-    $("resMsg").textContent = results.length ? ""
-      : fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.`
-        : queries[0].barcode ? "Zu diesem Barcode gibt es nichts auf Discogs. Scanne das Cover oder suche nach Künstler und Album."
-          : "Nichts gefunden. Prüfe die Schreibweise.";
-    showResultList(rankResults(results));
+    const results = await findReleases(queries, fmt);
+    if (run === searchRun) showFound(results, queries);
   } catch (e) {
     if (run !== searchRun) return;
     showResultList([]);
@@ -700,11 +702,30 @@ async function runSearch(queries) {
   }
 }
 
+async function findReleases(queries, format) {
+  for (const q of queries) {
+    const params = new URLSearchParams({ type: "release", per_page: "50" });
+    for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
+    if (format) params.set("format", format);
+    const { results } = await discogs("/database/search?" + params);
+    if (results?.length) return rankResults(results);
+  }
+  return [];
+}
+
+function showFound(results, queries) {
+  $("resMsg").textContent = results.length ? ""
+    : fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.`
+      : queries[0].barcode ? "Zu diesem Barcode gibt es nichts auf Discogs. Scanne das Cover oder suche nach Künstler und Album."
+        : "Nichts gefunden. Prüfe die Schreibweise.";
+  showResultList(results);
+}
+
 let hits = [];
 let picked = null; // ausgewählte Ausgabe
 let owned = false; // mindestens ein Treffer ist schon in der Sammlung
 
-const isOwn = (r) => items.some((a) => a.id === r.id);
+const isOwn = (r) => items.some((a) => a.id === r.id) || fresh.has(r.id);
 
 function showResultList(list, loading = false) {
   hits = list;
@@ -747,40 +768,155 @@ function addPicked(e) {
   if (picked) addRelease(picked.id, cleanName(picked.title), e.currentTarget);
 }
 
-async function addRelease(id, title, btn) {
-  btn.disabled = true;
-  btn.textContent = "Wird hinzugefügt …";
-  const run = searchRun;
-  let entry;
-  try {
-    entry = await discogs(`${collectionPath()}/1/releases/${id}`, { method: "POST" });
-  } catch (e) {
-    if (run === searchRun) updateBar();
-    toast(e.message);
-    return;
-  }
+const fresh = new Map(); // gerade hinzugefügt, Details werden noch geladen: Release-Nummer -> Eintrag
+let added = 0; // in diesem Scan-Durchgang
+let lastAdded = null;
+
+/** In die Discogs-Sammlung legen. Kehrt zurück, sobald Discogs bestätigt hat. */
+async function collect(id, title, info = "") {
+  const entry = await discogs(`${collectionPath()}/1/releases/${id}`, { method: "POST" });
   changes++;
-  toast(`„${title}“ hinzugefügt`);
-  // Gleich weiter zum nächsten Album, wenn gescannt wird.
-  if (run === searchRun && mode !== "text" && !$("add").hidden) showCamera();
+  added++;
+  fresh.set(id, entry.instance_id);
+  lastAdded = { id, title, instance: entry.instance_id };
+  setLast(`${added}. ${title}${info}`, true);
+  return entry.instance_id;
+}
+
+async function loadAdded(id, instance) {
   try {
     const r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
     kvSet("release:" + id, r);
     setPrice(r);
     savePrices();
-    if (!items.some((a) => a.instance === entry.instance_id)) items.push(toItem(r, { instance_id: entry.instance_id }));
+    if (fresh.get(id) !== instance) return; // inzwischen rückgängig gemacht
+    if (!items.some((a) => a.instance === instance)) items.push(toItem(r, { instance_id: instance }));
     saveItems();
     render();
   } catch {
     await sync();
   }
+  if (fresh.get(id) === instance) fresh.delete(id);
+}
+
+async function addRelease(id, title, btn) {
+  btn.disabled = true;
+  btn.textContent = "Wird hinzugefügt …";
+  const run = searchRun;
+  let instance;
+  try {
+    instance = await collect(id, title);
+  } catch (e) {
+    if (run === searchRun) updateBar();
+    toast(e.message);
+    return;
+  }
+  toast(`„${title}“ hinzugefügt`);
+  // Gleich weiter zum nächsten Album, wenn gescannt wird.
+  if (run === searchRun && mode !== "text" && !$("add").hidden) showCamera();
+  await loadAdded(id, instance);
   if (run === searchRun && mode === "text") showResultList(hits);
+}
+
+// --- Serienmodus ---
+
+const series = () => localStorage.getItem("platten.series") === "1";
+
+function showSeries() {
+  $("series").setAttribute("aria-pressed", String(series()));
+  $("series").textContent = series() ? "Serie an" : "Serie aus";
+}
+$("series").addEventListener("click", () => {
+  cfg.set("series", series() ? "" : "1");
+  showSeries();
+  if (series()) wakeSound();
+});
+
+function setLast(text, canUndo = false) {
+  $("lastText").textContent = text;
+  $("lastLine").hidden = !text;
+  $("undo").hidden = !canUndo;
+  $("undo").disabled = false;
+}
+
+$("undo").addEventListener("click", async () => {
+  const a = lastAdded;
+  $("undo").disabled = true;
+  try {
+    await discogs(`${collectionPath()}/1/releases/${a.id}/instances/${a.instance}`, { method: "DELETE" });
+  } catch (e) {
+    if (lastAdded === a) $("undo").disabled = false;
+    toast(e.message);
+    return;
+  }
+  changes++;
+  added--;
+  if (fresh.get(a.id) === a.instance) fresh.delete(a.id);
+  items = items.filter((x) => x.instance !== a.instance);
+  saveItems();
+  render();
+  if (lastAdded === a) setLast(`Zurückgenommen: ${a.title}`);
+  else toast(`„${a.title}“ zurückgenommen`);
+});
+
+// Töne, damit man beim Scannen nicht auf den Bildschirm schauen muss (stumm, wenn das iPhone stumm ist).
+let audio = null;
+function wakeSound() {
+  try {
+    audio ||= new AudioContext();
+    audio.resume();
+  } catch { audio = null; }
+}
+function beep(...tones) {
+  if (audio?.state !== "running") return;
+  tones.forEach((freq, i) => {
+    const osc = audio.createOscillator(), vol = audio.createGain(), t = audio.currentTime + i * 0.13;
+    osc.frequency.value = freq;
+    vol.gain.setValueAtTime(0.2, t);
+    vol.gain.exponentialRampToValueAtTime(0.001, t + 0.12);
+    osc.connect(vol).connect(audio.destination);
+    osc.start(t);
+    osc.stop(t + 0.12);
+  });
+}
+
+/** Ein gescannter Code im Serienmodus: selbst hinzufügen oder bei Unklarheit nachfragen. */
+async function seriesAdd(code, run) {
+  const queries = barcodeVariants(code).map((barcode) => ({ barcode }));
+  try {
+    const found = await findReleases(queries, "");
+    if (run !== scanRun) return;
+    const own = found.find(isOwn);
+    if (own) {
+      setLast(`Schon vorhanden: ${cleanName(own.title)}`);
+      beep(440);
+      return;
+    }
+    const pick = autoPick(found, localStorage.getItem("platten.seriesFirst") === "1");
+    if (!pick) {
+      beep(440, 330);
+      $("addQ").value = code;
+      setFormat("");
+      lastQueries = queries;
+      showResults();
+      showFound(found, queries);
+      return;
+    }
+    const more = found.length > 1 ? ` (erste von ${found.length} Ausgaben)` : "";
+    const instance = await collect(pick.id, cleanName(pick.title), more);
+    beep(880, 1320);
+    loadAdded(pick.id, instance);
+  } catch (e) {
+    setLast(`${e.message} CD kurz wegnehmen und nochmal scannen.`);
+    beep(440, 330);
+  }
 }
 
 // ---------- Einstellungen und Anmeldung ----------
 
 $("settingsBtn").addEventListener("click", () => {
   $("geminiKey").value = cfg.gemini;
+  $("seriesFirst").checked = localStorage.getItem("platten.seriesFirst") === "1";
   $("who").textContent = cfg.user;
   openLayer($("settings"), $("settings").querySelector("h2"));
 });
@@ -788,6 +924,7 @@ function closeSettings() {
   cfg.set("gemini", $("geminiKey").value.trim());
   closeLayer($("settings"));
 }
+$("seriesFirst").addEventListener("change", (e) => cfg.set("seriesFirst", e.target.checked ? "1" : ""));
 $("settingsClose").addEventListener("click", closeSettings);
 $("reload").addEventListener("click", async () => {
   closeSettings();
