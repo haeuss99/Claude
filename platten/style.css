@@ -178,6 +178,8 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 #coverInfo { align-items: flex-start; }
 #coverInfo img { width: 104px; }
 #coverText { font-size: .9rem; color: var(--dim); }
+#coverFound { font-size: .9rem; }
+#coverFound ul { padding-left: 1.1em; list-style: disc; overflow-wrap: anywhere; }
 #coverText:empty { display: none; }
 .res-msg { padding: 14px 0; color: var(--dim); }
 .results ul { list-style: none; padding: 0; }
@@ -205,3 +207,4 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
   .sheet-body { width: 460px; max-height: none; border-radius: 0; padding-top: env(safe-area-inset-top); }
 }
 @media (prefers-reduced-motion: reduce) { .toast { transition: none; } }
+#coverHints li { border: 0; }

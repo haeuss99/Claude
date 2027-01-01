@@ -93,7 +93,7 @@ test("Bildersuche auswerten", () => {
       { url: "https://www.discogs.com/Neu-Neu/master/45?x=1" }, { url: "https://discogs.com/artist/9" }, { url: "https://www.discogs.com/release/123" }] });
   assert.deepEqual(r.discogs, [{ type: "release", id: "123" }, { type: "master", id: "45" }]);
   assert.deepEqual(r.hints, ["neu lp", "Neu! - Neu!", "Neu!"]);
-  assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [], guess: "" });
+  assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [], guess: "", pages: 0 });
 });
 test("Bildersuche schlägt falschen Vorschlag", () => {
   const list = [{ artist: "Queen", title: "Jazz" }, { artist: "Der Plan", title: "Geri Reig" }];
@@ -102,10 +102,15 @@ test("Bildersuche schlägt falschen Vorschlag", () => {
   assert.equal(L.rankAlbums(list, [])[0].title, "Jazz");
   assert.equal(L.guessQuery("Neu! 75 Vinyl LP album cover"), "neu 75");
 });
+test("Cover-Ausschnitt", () => {
+  const b = L.coverBox([168, 61, 852, 967]);
+  assert.ok(Math.abs(b.w - 0.906) < 1e-9 && Math.abs(b.h - 0.684) < 1e-9);
+  for (const bad of [null, [1, 2, 3], [0, 0, 1000, 1000], [500, 500, 600, 600], [900, 0, 100, 1000], ["a", 0, 1, 2]]) assert.equal(L.coverBox(bad), null);
+});
 test("Cover-Antwort lesen", () => {
   const r = L.readCoverAnswer('```json\n{"text":["NEU!",5],"catno":"","albums":[{"artist":"Neu!","title":"Neu! 75"},{"artist":"NEU","title":"neu 75"},{"artist":"","title":""}]}\n```');
-  assert.deepEqual(r, { text: ["NEU!"], catno: "", albums: [{ artist: "Neu!", title: "Neu! 75" }] });
-  assert.deepEqual(L.readCoverAnswer("keine Ahnung"), { text: [], catno: "", albums: [] });
+  assert.deepEqual(r, { text: ["NEU!"], catno: "", box: null, albums: [{ artist: "Neu!", title: "Neu! 75" }] });
+  assert.deepEqual(L.readCoverAnswer("keine Ahnung"), { text: [], catno: "", box: null, albums: [] });
 });
 test("Gemini-Modellwahl", () => {
   const m = (n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] });

@@ -5,7 +5,7 @@ import {
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.10 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.11 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -809,8 +809,9 @@ async function askGemini(body) {
 
 const COVER_PROMPT = `Das Foto zeigt das Cover (oder die Rückseite) einer CD oder Schallplatte.
 1. Lies allen Text auf dem Cover genau ab, auch kleine, gedrehte, verzierte oder handschriftliche Schrift. Gib ihn zeilenweise in "text" zurück, nur was wirklich dasteht.
-2. Schlage in "albums" bis zu 3 Alben vor, das wahrscheinlichste zuerst, mit Künstler und Titel in der Schreibweise von Discogs. Leite sie vor allem aus dem gelesenen Text ab; du musst das Album nicht kennen. Ist unklar, was Künstler und was Titel ist, gib beide Varianten an. Steht kein Text darauf, schlage vor, woran dich das Bild erinnert.
-3. Steht eine Katalognummer darauf, gib sie in "catno" an, sonst "".`;
+2. Schlage in "albums" bis zu 3 Alben vor, das wahrscheinlichste zuerst, mit Künstler und Titel in der Schreibweise von Discogs. Leite sie vor allem aus dem gelesenen Text ab; du musst das Album nicht kennen. Ist unklar, was Künstler und was Titel ist, gib beide Varianten an. Steht kein Text darauf, nenne nur Alben, deren Cover genau so aussieht, sonst bleibt "albums" leer.
+3. Steht eine Katalognummer darauf, gib sie in "catno" an, sonst "".
+4. Gib in "box" die Lage des gedruckten Covers im Foto an, ohne Hülle, Tisch und Hintergrund: [oben, links, unten, rechts], jeweils 0 bis 1000.`;
 
 async function readCover(b64, hints) {
   const text = COVER_PROMPT + (hints.length
@@ -820,10 +821,11 @@ async function readCover(b64, hints) {
     contents: [{ parts: [{ inlineData: { mimeType: "image/jpeg", data: b64 } }, { text }] }],
     generationConfig: {
       responseMimeType: "application/json",
-      responseSchema: { type: "OBJECT", required: ["text", "albums", "catno"], properties: {
+      responseSchema: { type: "OBJECT", required: ["text", "albums", "catno", "box"], properties: {
         text: { type: "ARRAY", items: string },
         albums: { type: "ARRAY", items: { type: "OBJECT", required: ["artist", "title"], properties: { artist: string, title: string } } },
         catno: string,
+        box: { type: "ARRAY", items: { type: "INTEGER" } },
       } },
     },
   });
@@ -838,7 +840,7 @@ async function searchImage(b64) {
       method: "POST",
       referrerPolicy: "origin", // damit ein auf diese Webseite beschränkter Schlüssel funktioniert
       headers: { "Content-Type": "application/json", "x-goog-api-key": cfg.vision },
-      body: JSON.stringify({ requests: [{ image: { content: b64 }, features: [{ type: "WEB_DETECTION", maxResults: 20 }] }] }),
+      body: JSON.stringify({ requests: [{ image: { content: b64 }, features: [{ type: "WEB_DETECTION", maxResults: 30 }] }] }),
     });
   } catch { throw new Error("nicht erreichbar"); }
   const d = await res.json().catch(() => ({}));
@@ -852,6 +854,19 @@ async function searchImage(b64) {
             : `Fehler ${res.status}`);
   }
   return webHints(d.responses?.[0]?.webDetection);
+}
+
+/** Nur das gedruckte Cover aus dem Foto schneiden. */
+async function cropPhoto(photo, box) {
+  const img = new Image();
+  img.src = photo;
+  await img.decode();
+  const c = document.createElement("canvas");
+  const w = img.naturalWidth, ht = img.naturalHeight;
+  c.width = Math.round(box.w * w);
+  c.height = Math.round(box.h * ht);
+  c.getContext("2d").drawImage(img, box.left * w, box.top * ht, c.width, c.height, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.9);
 }
 
 /** Künstler und Titel zu einer gefundenen Discogs-Seite. */
@@ -868,50 +883,70 @@ async function recognizeCover(blob) {
   const say = (t) => { if (run === scanRun) $("camMsg").textContent = t; };
   $("shutter").disabled = true;
   try {
-    const photo = await new Promise((ok) => {
+    const original = await new Promise((ok) => {
       const r = new FileReader();
       r.onload = () => ok(r.result);
       r.readAsDataURL(blob);
     });
-    const b64 = photo.split(",")[1];
+    const data = (url) => url.split(",")[1];
     const problems = [];
-    let web = { discogs: [], hints: [], guess: "" };
-    let read = { text: [], catno: "", albums: [] };
-    if (cfg.vision) {
-      say("Cover wird im Internet gesucht …");
-      try { web = await searchImage(b64); } catch (e) { problems.push("Google-Bildersuche: " + e.message); }
-      if (run !== scanRun) return;
-    }
+    let photo = original;
+    let web = webHints();
+    let read = readCoverAnswer("");
     if (cfg.gemini) {
       say("Cover wird gelesen …");
-      try { read = await readCover(b64, web.hints); } catch (e) { problems.push(e.message); }
+      try { read = await readCover(data(original), []); } catch (e) { problems.push(e.message); }
+      if (run !== scanRun) return;
+      if (read.box) photo = await cropPhoto(original, read.box);
+    }
+    if (cfg.vision) {
+      say("Cover wird im Internet gesucht …");
+      try {
+        web = await searchImage(data(photo));
+        // Ohne Fundstelle noch einmal mit dem ganzen Foto, falls der Ausschnitt nicht passte.
+        if (!web.pages && photo !== original) {
+          const whole = await searchImage(data(original));
+          if (whole.pages) web = whole;
+        }
+      } catch (e) { problems.push("Google-Bildersuche: " + e.message); }
       if (run !== scanRun) return;
     }
     const pages = await Promise.all(web.discogs.slice(0, 2).map(albumOf));
+    const rank = (extra = []) => rankAlbums(uniqueAlbums([...read.albums, ...pages, ...extra]), web.hints).slice(0, 5);
+    let albums = rank();
+    if (cfg.gemini && web.pages && !albums[0]?.score) {
+      // Die Fundstellen bestätigen keinen Vorschlag: Künstler und Titel aus ihnen herauslesen lassen.
+      say("Fundstellen werden ausgewertet …");
+      try { albums = rank((await readCover(data(photo), web.hints)).albums); } catch (e) { problems.push(e.message); }
+    }
     if (run !== scanRun) return;
-    const albums = rankAlbums(uniqueAlbums([...read.albums, ...pages]), web.hints).slice(0, 5);
-    const guess = guessQuery(web.guess);
+    const guess = web.pages ? guessQuery(web.guess) : ""; // ohne Fundstelle nur Motive wie „saguaro cactus“
     if (!albums.length && !guess && !read.text.length && !read.catno) {
-      throw new Error(problems.join(" ") || "Auf dem Foto war nichts zu erkennen. Nochmal ohne Spiegelung versuchen oder Album suchen.");
+      throw new Error(problems.join(" ") || "Cover nicht gefunden, und es steht kein Text darauf. Scanne die Rückseite oder den Barcode.");
     }
     setFormat(localStorage.getItem("platten.coverFormat") || "");
     showResults();
     const searches = albums.map((a) => ({ label: [a.artist, a.title].filter(Boolean).join(" – "), queries: albumQueries(a) }));
-    if (guess) {
-      // Bestätigt die Bildersuche keinen Vorschlag, zählt Googles eigene Vermutung zuerst.
-      searches.splice(albums[0]?.score ? 1 : 0, 0, { label: "Google: " + guess, queries: [{ q: guess }] });
-    }
     if (read.catno) searches.push({ label: "Nr. " + read.catno, queries: [{ catno: read.catno }] });
+    if (guess) searches.push({ label: "Google: " + guess, queries: [{ q: guess }] });
     if (!searches.length) searches.push({ label: read.text.slice(0, 2).join(" "), queries: read.text.slice(0, 3).map((q) => ({ q })) });
     $("coverInfo").hidden = false;
     $("coverPhoto").src = photo;
     $("coverText").textContent = [
       read.text.length ? "Gelesen: " + read.text.join(" · ").slice(0, 140) : "",
-      cfg.vision ? (web.hints.length ? "Bildersuche: gefunden." : problems.length ? "" : "Bildersuche: kein Treffer.")
+      cfg.vision ? (web.pages ? "Bildersuche: gefunden." : problems.length ? "" : "Bildersuche: kein Treffer.")
         : "Bildersuche: nicht eingerichtet (Einstellungen).",
       ...problems,
     ].filter(Boolean).join(" ");
-    await tryCoverSearches(searches);
+    $("coverFound").hidden = !web.hints.length;
+    $("coverFound").open = false;
+    $("coverHints").replaceChildren(...web.hints.map((x) => h("li", {}, x)));
+    const mine = await tryCoverSearches(searches);
+    if (mine && hits.length && !read.text.length && !albums[0]?.score) {
+      picked = null; // nichts vorauswählen, was nur geraten ist
+      updateBar();
+      $("resMsg").textContent = "Unsicher, nur nach dem Motiv geraten. Vergleiche das Cover und tippe die richtige Ausgabe an.";
+    }
   } catch (e) {
     say(e.message);
   } finally {
@@ -919,7 +954,7 @@ async function recognizeCover(blob) {
   }
 }
 
-/** Vorschläge als Knöpfe anbieten und beim ersten beginnen, zu dem Discogs etwas findet. */
+/** Vorschläge als Knöpfe anbieten und beim ersten beginnen, zu dem Discogs etwas findet. false = selbst weitergetippt. */
 async function tryCoverSearches(searches) {
   const pick = (s, btn) => {
     for (const b of $("coverPicks").children) b.setAttribute("aria-pressed", String(b === btn));
@@ -935,11 +970,13 @@ async function tryCoverSearches(searches) {
   for (let i = 0; i < searches.length; i++) {
     const before = searchRun;
     const found = await pick(searches[i], buttons[i]);
-    if (found || searchRun !== before + 1) return; // gefunden, oder du hast selbst etwas angetippt
+    if (searchRun !== before + 1) return false;
+    if (found) return true;
   }
   if (searches.length > 1) {
     $("resMsg").textContent = fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.` : "Discogs findet zu keinem Vorschlag etwas. Passe den Text oben an.";
   }
+  return true;
 }
 
 // --- Discogs-Suche ---

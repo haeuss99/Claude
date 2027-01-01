@@ -188,7 +188,7 @@ export function webHints(web) {
     ...pages.slice(0, 12).map((p) => plain(p.pageTitle)),
     ...(web?.webEntities || []).slice(0, 8).map((e) => plain(e.description)),
   ].filter(Boolean);
-  return { discogs, hints: [...new Set(hints)], guess: plain(web?.bestGuessLabels?.[0]?.label) };
+  return { discogs, hints: [...new Set(hints)], guess: plain(web?.bestGuessLabels?.[0]?.label), pages: pages.length };
 }
 
 /** Antwort der KI in eine saubere Form bringen, auch wenn sie in ```json … ``` steckt. */
@@ -200,8 +200,18 @@ export function readCoverAnswer(text) {
   return {
     text: (Array.isArray(d.text) ? d.text : []).map(str).filter(Boolean),
     catno: str(d.catno),
+    box: coverBox(d.box),
     albums: uniqueAlbums((Array.isArray(d.albums) ? d.albums : []).map((a) => ({ artist: str(a?.artist), title: str(a?.title) }))),
   };
+}
+
+/** Lage des Covers im Foto, [oben, links, unten, rechts] von 0 bis 1000, als Anteile. null = unbrauchbar. */
+export function coverBox(b) {
+  if (!Array.isArray(b) || b.length !== 4 || !b.every((v) => Number.isFinite(v) && v >= 0 && v <= 1000)) return null;
+  const [top, left, bottom, right] = b.map((v) => v / 1000);
+  const w = right - left, h = bottom - top;
+  if (w < 0.25 || h < 0.25 || (w > 0.97 && h > 0.97)) return null; // zu klein, oder es gibt nichts abzuschneiden
+  return { left, top, w, h };
 }
 
 export function uniqueAlbums(list) {
