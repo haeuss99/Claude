@@ -112,6 +112,24 @@ export function autoPick(ranked, anyPressing) {
 
 export const tidalUrl = (a) =>
   "https://tidal.com/search?q=" + encodeURIComponent((/^various$/i.test(a.artist) ? "" : a.artist + " ") + a.title);
+export const tidalAlbumUrl = (id) => "https://tidal.com/album/" + encodeURIComponent(id);
+
+const words = (s) => fold(s).replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
+/** Zusätze wie "(2011 Remaster)" oder "[Deluxe Edition]" weglassen. */
+const baseTitle = (s) => words(String(s).replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/\s+-\s+.*(remaster|edition|version|deluxe).*$/i, "")) || words(s);
+
+/** Nur ein Treffer mit gleichem Titel und gleichem Künstler zählt; sonst lieber die Suche öffnen. */
+export function matchTidal(album, found) {
+  const who = words(sortName(album.artist));
+  const various = /^various$/i.test(album.artist);
+  const sameArtist = (f) => various || f.artists.some((n) => {
+    const x = words(sortName(n));
+    return x && ` ${who} `.includes(` ${x} `);
+  });
+  const ok = found.filter((f) => baseTitle(f.title) && baseTitle(f.title) === baseTitle(album.title) && sameArtist(f));
+  return (ok.find((f) => words(f.title) === words(album.title)) || ok[0])?.id || "";
+}
+
 export const discogsUrl = (id) => "https://www.discogs.com/release/" + Number(id);
 
 /** Discogs-Textauszeichnung wie [a=Name], [url=…]Text[/url], [b] entfernen. */

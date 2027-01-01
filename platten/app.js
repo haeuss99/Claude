@@ -1,7 +1,9 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
   isBarcode, rankResults, autoPick, euro, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
+  tidalAlbumUrl,
 } from "./lib.js";
+import { login as tidalLogin, findAlbum } from "./tidal.js";
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -34,6 +36,8 @@ const cfg = {
   get user() { return localStorage.getItem("platten.user") || ""; },
   // Der Schlüssel aus „Skizze → Foto“ wird mitbenutzt, falls er auf diesem Gerät sichtbar ist.
   get gemini() { return localStorage.getItem("platten.gemini") || localStorage.getItem("skizze.key.gemini") || ""; },
+  get tidalId() { return localStorage.getItem("platten.tidalId") || ""; },
+  get tidalSecret() { return localStorage.getItem("platten.tidalSecret") || ""; },
   set(k, v) { v ? localStorage.setItem("platten." + k, v) : localStorage.removeItem("platten." + k); },
 };
 
@@ -292,13 +296,14 @@ async function openDetail(a) {
     }
   });
 
+  const tidal = h("a", { className: "btn primary", href: tidalUrl(a), target: "_blank", rel: "noopener" }, "In Tidal suchen");
   $("detailBody").replaceChildren(
     h("div", { className: "sheet-top" }, h("span", {}), h("button", { type: "button", className: "btn plain", onclick: () => closeLayer($("detail")) }, "Fertig")),
     h("div", { className: "sleeve " + (a.kinds[0] || "") }, h("i", { className: "disc" }), coverEl(a.cover, a.artist, a.title)),
     h("h2", {}, a.title),
     h("p", { className: "d-artist" }, a.artist),
     h("div", { className: "row links" },
-      h("a", { className: "btn primary", href: tidalUrl(a), target: "_blank", rel: "noopener" }, "In Tidal suchen"),
+      tidal,
       h("a", { className: "btn", href: discogsUrl(a.id), target: "_blank", rel: "noopener" }, "Auf Discogs ansehen")),
     more,
     h("div", { className: "row end" }, del));
@@ -320,6 +325,24 @@ async function openDetail(a) {
     }
   }
   if (r) more.replaceChildren(...details(a, r));
+  linkTidal(tidal, a, r);
+}
+
+/** Aus „suchen“ wird „öffnen“, sobald das Album auf Tidal gefunden ist. */
+async function linkTidal(link, a, r) {
+  const key = "tidal:" + a.id;
+  let hit = await kvGet(key);
+  if (!(hit?.id || Date.now() - hit?.t < 30 * 864e5)) {
+    if (!cfg.tidalId || !cfg.tidalSecret) return;
+    try {
+      const codes = (r?.identifiers || []).filter((i) => i.type === "Barcode").map((i) => i.value);
+      hit = { id: await findAlbum(a, codes, cfg.tidalId, cfg.tidalSecret), t: Date.now() };
+      kvSet(key, hit);
+    } catch { return; } // dann bleibt es bei der Suche
+  }
+  if (!hit.id) return;
+  link.href = tidalAlbumUrl(hit.id);
+  link.textContent = "In Tidal öffnen";
 }
 
 function facts(a, r) {
@@ -916,13 +939,24 @@ async function seriesAdd(code, run) {
 
 $("settingsBtn").addEventListener("click", () => {
   $("geminiKey").value = cfg.gemini;
+  $("tidalId").value = cfg.tidalId;
+  $("tidalSecret").value = cfg.tidalSecret;
   $("seriesFirst").checked = localStorage.getItem("platten.seriesFirst") === "1";
   $("who").textContent = cfg.user;
   openLayer($("settings"), $("settings").querySelector("h2"));
 });
 function closeSettings() {
   cfg.set("gemini", $("geminiKey").value.trim());
+  const id = $("tidalId").value.trim(), secret = $("tidalSecret").value.trim();
+  const changed = id !== cfg.tidalId || secret !== cfg.tidalSecret;
+  cfg.set("tidalId", id);
+  cfg.set("tidalSecret", secret);
   closeLayer($("settings"));
+  if (changed && id && secret) {
+    tidalLogin(id, secret).then(
+      () => toast("Tidal ist verbunden"),
+      (e) => toast(e.status === 400 || e.status === 401 ? "Tidal lehnt Client-ID oder Secret ab." : e.message));
+  }
 }
 $("seriesFirst").addEventListener("change", (e) => cfg.set("seriesFirst", e.target.checked ? "1" : ""));
 $("settingsClose").addEventListener("click", closeSettings);
@@ -932,7 +966,7 @@ $("reload").addEventListener("click", async () => {
   if (!$("syncMsg").textContent) toast("Sammlung ist aktuell");
 });
 $("logout").addEventListener("click", async () => {
-  for (const k of ["token", "user", "gemini", "geminiModel"]) cfg.set(k, "");
+  for (const k of ["token", "user", "gemini", "geminiModel", "tidalId", "tidalSecret"]) cfg.set(k, "");
   items = [];
   prices = {};
   await kv("readwrite", (s) => s.clear());

@@ -2,7 +2,7 @@
 const PREFIX = "platten-";
 const CACHE = PREFIX + "v1";
 const SHELL = [
-  "./", "./index.html", "./style.css", "./app.js", "./lib.js", "./manifest.json",
+  "./", "./index.html", "./style.css", "./app.js", "./lib.js", "./tidal.js", "./manifest.json",
   "./vendor/zxing-reader-3.1.9.js", "./vendor/zxing-reader-3.1.9.wasm",
   "./icons/icon-192.png", "./icons/apple-touch-icon.png",
 ];

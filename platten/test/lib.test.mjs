@@ -51,6 +51,16 @@ test("Links", () => {
   assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
   assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");
 });
+test("Tidal-Treffer", () => {
+  const f = (id, title, ...artists) => ({ id, title, artists });
+  const jazz = { artist: "Queen", title: "Jazz" };
+  assert.equal(L.matchTidal(jazz, [f("1", "Jazz", "Andere"), f("2", "Jazz (2011 Remaster)", "Queen"), f("3", "Jazz", "Queen")]), "3");
+  assert.equal(L.matchTidal(jazz, [f("1", "Jazz Hits", "Queen"), f("2", "Jazz (Deluxe Edition)", "Queen")]), "2");
+  assert.equal(L.matchTidal(jazz, [f("1", "Jazz", "Queens Of Jazz")]), "");
+  assert.equal(L.matchTidal({ artist: "The Beatles", title: "Abbey Road" }, [f("7", "Abbey Road - 2019 Remaster", "Beatles")]), "7");
+  assert.equal(L.matchTidal({ artist: "Simon & Garfunkel", title: "Bookends" }, [f("8", "Bookends", "Simon and Garfunkel")]), "8");
+  assert.equal(L.matchTidal({ artist: "初音", title: "初音" }, [f("9", "別", "別")]), "");
+});
 test("Gemini-Modellwahl", () => {
   const m = (n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] });
   assert.deepEqual(L.pickFlashModels([m("gemini-2.5-flash"), m("gemini-3.5-flash-lite"), m("gemini-3.8-flash"), m("gemini-3.1-flash-image"), m("gemini-3-flash-preview")]),
