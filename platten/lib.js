@@ -130,6 +130,10 @@ export const tidalUrl = (a) =>
   "https://tidal.com/search?q=" + encodeURIComponent((/^various$/i.test(a.artist) ? "" : a.artist + " ") + a.title);
 export const tidalAlbumUrl = (id) => "https://tidal.com/album/" + encodeURIComponent(id);
 
+export const tidalAppUrl = (id) => "tidal://album/" + encodeURIComponent(id);
+/** iPads geben sich als Mac aus, haben aber einen Touchscreen. */
+export const isMac = (nav) => /^Mac/.test(nav.platform || "") && !nav.maxTouchPoints;
+
 const words = (s) => fold(s).replace(/&/g, " and ").replace(/[^a-z0-9]+/g, " ").trim();
 /** Zusätze wie "(2011 Remaster)" oder "[Deluxe Edition]" weglassen. */
 const baseTitle = (s) => words(String(s).replace(/\s*[([][^)\]]*[)\]]/g, "").replace(/\s+-\s+.*(remaster|edition|version|deluxe).*$/i, "")) || words(s);

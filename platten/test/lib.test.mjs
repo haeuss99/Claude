@@ -74,6 +74,12 @@ test("Tidal-Treffer", () => {
   assert.equal(L.matchTidal({ artist: "Simon & Garfunkel", title: "Bookends" }, [f("8", "Bookends", "Simon and Garfunkel")]), "8");
   assert.equal(L.matchTidal({ artist: "初音", title: "初音" }, [f("9", "別", "別")]), "");
 });
+test("Mac erkennen", () => {
+  assert.ok(L.isMac({ platform: "MacIntel", maxTouchPoints: 0 }));
+  assert.ok(!L.isMac({ platform: "MacIntel", maxTouchPoints: 5 })); // iPad
+  assert.ok(!L.isMac({ platform: "iPhone", maxTouchPoints: 5 }));
+  assert.equal(L.tidalAppUrl("42"), "tidal://album/42");
+});
 test("Gemini-Modellwahl", () => {
   const m = (n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] });
   assert.deepEqual(L.pickFlashModels([m("gemini-2.5-flash"), m("gemini-3.5-flash-lite"), m("gemini-3.8-flash"), m("gemini-3.1-flash-image"), m("gemini-3-flash-preview")]),

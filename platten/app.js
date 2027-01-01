@@ -1,11 +1,11 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
   isBarcode, rankResults, autoPick, euro, searchWords, searchHit, trackTitles, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
-  tidalAlbumUrl,
+  tidalAlbumUrl, tidalAppUrl, isMac,
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.6 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.7 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -378,6 +378,13 @@ async function linkTidal(link, a, r) {
   say(hit.note);
   if (!hit.id) return;
   link.href = tidalAlbumUrl(hit.id);
+  if (isMac(navigator)) {
+    // iOS übergibt den Web-Link selbst an die App, am Mac geht das nur über tidal://
+    link.href = tidalAppUrl(hit.id);
+    link.removeAttribute("target"); // sonst bleibt ein leerer Tab stehen
+    note.replaceChildren(h("a", { href: tidalAlbumUrl(hit.id), target: "_blank", rel: "noopener" }, "Tidal im Browser öffnen"));
+    note.hidden = false;
+  }
   link.textContent = "In Tidal öffnen";
 }
 
