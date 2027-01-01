@@ -81,7 +81,6 @@
 <!-- Hinzufügen -->
 <section id="add" class="add" role="dialog" aria-modal="true" aria-label="Album hinzufügen" hidden>
   <header class="add-top">
-    <button type="button" class="btn plain" id="addBack" hidden>Zurück</button>
     <h2 id="addTitle" tabindex="-1"></h2>
     <button type="button" class="btn plain" id="addClose">Fertig</button>
   </header>
@@ -98,6 +97,7 @@
     </div>
   </div>
   <div id="resView" class="results" hidden>
+   <div class="res-scroll">
     <form id="searchForm" class="search-form">
       <input id="addQ" type="search" aria-label="Discogs durchsuchen" placeholder="Künstler und Album oder Barcode" autocomplete="off" />
       <button class="btn primary">Suchen</button>
@@ -109,6 +109,12 @@
     </div>
     <p id="resMsg" class="res-msg" role="status"></p>
     <ul id="resList"></ul>
+   </div>
+   <!-- Rechts liegt immer der naheliegende nächste Schritt -->
+   <div class="thumbbar">
+    <button type="button" class="btn" id="resAlt"></button>
+    <button type="button" class="btn primary" id="resMain"></button>
+   </div>
   </div>
 </section>
 

@@ -138,7 +138,7 @@ async function loadPrices() {
   if (pricing) return;
   pricing = true;
   const user = cfg.user;
-  const active = () => view.sort === "value" && cfg.token && user === cfg.user && !document.hidden;
+  const active = () => view.sort === "value" && cfg.token && user === cfg.user && !document.hidden && $("add").hidden;
   const redraw = () => { const y = scrollY; render(); scrollTo(0, y); };
   const tried = new Set();
   let error = "";
@@ -432,13 +432,16 @@ async function readBarcode(Z, tryHarder) {
   return found.find((r) => r.isValid !== false && r.text)?.text || "";
 }
 
+let doneCode = ""; // zuletzt gelesener Code: zählt erst wieder, wenn die CD aus dem Bild war
+
 async function scanLoop() {
   const run = ++scanRun;
   let last = "";
+  let doneSeen = Date.now();
+  const hint = (t) => { if ($("camMsg").textContent !== t) $("camMsg").textContent = t; };
   try {
     const [Z] = await Promise.all([loadScanner(), startCamera()]);
     if (run !== scanRun) return;
-    $("camMsg").textContent = "Barcode in den Rahmen halten, etwa 20 cm Abstand";
     while (run === scanRun) {
       const w = video.videoWidth, ht = video.videoHeight;
       if (w && !document.hidden) {
@@ -446,7 +449,11 @@ async function scanLoop() {
         grab(video, w, ht, w > ht ? Math.min(w, side * 1.3) : side, side * 0.7, 1280);
         const code = await readBarcode(Z, true);
         if (run !== scanRun) return;
-        if (code && code === last) { // zweimal gleich gelesen = sicher
+        if (doneCode && code === doneCode) doneSeen = Date.now();
+        else if (Date.now() - doneSeen > 800) doneCode = "";
+        hint(doneCode ? "Bereit für die nächste" : "Barcode in den Rahmen halten, etwa 20 cm Abstand");
+        if (code && code !== doneCode && code === last) { // zweimal gleich gelesen = sicher
+          doneCode = code;
           searchBarcode(code);
           return;
         }
@@ -475,6 +482,7 @@ const TITLES = { barcode: "Barcode scannen", cover: "Cover scannen", text: "Albu
 
 function openAdd(m) {
   mode = m;
+  doneCode = "";
   openLayer($("add"), $("addTitle"));
   if (m === "text") {
     $("addQ").value = "";
@@ -490,12 +498,12 @@ function closeAdd() {
   searchRun++;
   stopCamera();
   closeLayer($("add"));
+  if (view.sort === "value") loadPrices();
 }
 
 function showCamera() {
   searchRun++;
   $("addTitle").textContent = TITLES[mode];
-  $("addBack").hidden = true;
   $("resView").hidden = true;
   $("camView").hidden = false;
   $("camView").classList.toggle("square", mode === "cover");
@@ -512,14 +520,11 @@ function showCamera() {
 function showResults() {
   scanRun++;
   $("addTitle").textContent = mode === "text" ? TITLES.text : "Welche Ausgabe?";
-  $("addBack").hidden = mode === "text";
-  $("addBack").textContent = "Neu scannen";
   $("camView").hidden = true;
   $("resView").hidden = false;
-  $("resList").replaceChildren();
+  showResultList([]);
 }
 
-$("addBack").addEventListener("click", showCamera);
 $("addClose").addEventListener("click", closeAdd);
 document.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => openAdd(b.dataset.add)));
 
@@ -671,7 +676,7 @@ $("searchForm").addEventListener("submit", (e) => {
 async function runSearch(queries) {
   lastQueries = queries;
   const run = ++searchRun;
-  $("resList").replaceChildren();
+  showResultList([], true);
   $("resMsg").textContent = "Discogs wird durchsucht …";
   try {
     let results = [];
@@ -687,45 +692,75 @@ async function runSearch(queries) {
       : fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.`
         : queries[0].barcode ? "Zu diesem Barcode gibt es nichts auf Discogs. Scanne das Cover oder suche nach Künstler und Album."
           : "Nichts gefunden. Prüfe die Schreibweise.";
-    $("resList").replaceChildren(...rankResults(results).map(resultRow));
+    showResultList(rankResults(results));
   } catch (e) {
-    if (run === searchRun) $("resMsg").textContent = e.message;
+    if (run !== searchRun) return;
+    showResultList([]);
+    $("resMsg").textContent = e.message;
   }
+}
+
+let hits = [];
+let picked = null; // ausgewählte Ausgabe
+let owned = false; // mindestens ein Treffer ist schon in der Sammlung
+
+const isOwn = (r) => items.some((a) => a.id === r.id);
+
+function showResultList(list, loading = false) {
+  hits = list;
+  owned = hits.some(isOwn);
+  picked = owned ? null : hits[0] || null;
+  $("resList").replaceChildren(...hits.map(resultRow));
+  document.querySelector(".res-scroll").scrollTop = 0;
+  updateBar(loading);
+}
+
+/** Neues Album: rechts „Hinzufügen“. Schon vorhanden oder nichts gefunden: rechts „Weiter scannen“. */
+function updateBar(loading = false) {
+  const main = $("resMain"), alt = $("resAlt");
+  const canScan = mode !== "text";
+  const next = canScan && !loading && (owned || !hits.length);
+  main.textContent = next ? "Weiter scannen" : "Hinzufügen";
+  main.onclick = next ? showCamera : addPicked;
+  main.disabled = !next && !picked;
+  alt.textContent = next ? "Trotzdem hinzufügen" : "Weiter scannen";
+  alt.onclick = next ? addPicked : showCamera;
+  alt.hidden = next ? !picked : !canScan;
+  for (const b of $("resList").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.id) === picked?.id));
 }
 
 function resultRow(r) {
   const title = cleanName(r.title);
-  const own = items.some((a) => a.id === r.id);
-  const other = !own && r.master_id && items.some((a) => a.master === r.master_id);
-  const btn = h("button", { type: "button", className: own ? "btn" : "btn primary", ariaLabel: `${title} hinzufügen` }, own ? "Nochmal" : "Hinzufügen");
-  btn.addEventListener("click", () => addRelease(r.id, title, btn));
+  const other = r.master_id && items.some((a) => a.master === r.master_id);
   const [a, ...t] = title.split(" - ");
-  return h("li", {},
+  return h("li", {}, h("button", { type: "button", className: "hit", "data-id": r.id, onclick: () => { picked = r; updateBar(); } },
     coverEl(/^https:/.test(r.thumb || "") && !/spacer\.gif/.test(r.thumb) ? r.thumb : "", a, t.join(" - ")),
-    h("div", { className: "r-text" },
+    h("span", { className: "r-text" },
       h("b", {}, title),
       h("span", {}, [kindLabel(kindsOf(r.format)), r.year, r.country].filter(Boolean).join(" · ")),
       h("span", {}, [r.label?.[0], r.catno !== "none" && r.catno].filter(Boolean).join(" · ")),
-      own ? h("em", {}, "Schon in deiner Sammlung") : other ? h("em", {}, "Du hast eine andere Ausgabe") : null),
-    btn);
+      isOwn(r) ? h("em", {}, "Schon in deiner Sammlung") : other ? h("em", {}, "Du hast eine andere Ausgabe") : null),
+    h("span", { className: "check", ariaHidden: "true" })));
+}
+
+function addPicked(e) {
+  if (picked) addRelease(picked.id, cleanName(picked.title), e.currentTarget);
 }
 
 async function addRelease(id, title, btn) {
   btn.disabled = true;
-  btn.textContent = "…";
+  btn.textContent = "Wird hinzugefügt …";
   const run = searchRun;
   let entry;
   try {
     entry = await discogs(`${collectionPath()}/1/releases/${id}`, { method: "POST" });
   } catch (e) {
-    btn.disabled = false;
-    btn.textContent = "Hinzufügen";
+    if (run === searchRun) updateBar();
     toast(e.message);
     return;
   }
   changes++;
   toast(`„${title}“ hinzugefügt`);
-  btn.textContent = "Drin";
   // Gleich weiter zum nächsten Album, wenn gescannt wird.
   if (run === searchRun && mode !== "text" && !$("add").hidden) showCamera();
   try {
@@ -737,8 +772,9 @@ async function addRelease(id, title, btn) {
     saveItems();
     render();
   } catch {
-    sync();
+    await sync();
   }
+  if (run === searchRun && mode === "text") showResultList(hits);
 }
 
 // ---------- Einstellungen und Anmeldung ----------
