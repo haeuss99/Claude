@@ -5,6 +5,8 @@ import {
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
+const VERSION = "1.5 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
 const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models";
@@ -305,6 +307,7 @@ async function openDetail(a) {
     h("div", { className: "row links" },
       tidal,
       h("a", { className: "btn", href: discogsUrl(a.id), target: "_blank", rel: "noopener" }, "Auf Discogs ansehen")),
+    h("p", { className: "hint tidal-note", hidden: true }),
     more,
     h("div", { className: "row end" }, del));
   openLayer($("detail"), $("detailBody"));
@@ -330,16 +333,22 @@ async function openDetail(a) {
 
 /** Aus „suchen“ wird „öffnen“, sobald das Album auf Tidal gefunden ist. */
 async function linkTidal(link, a, r) {
-  const key = "tidal:" + a.id;
+  const note = link.closest(".sheet-body").querySelector(".tidal-note");
+  const say = (text) => { note.textContent = text; note.hidden = !text; };
+  const key = "tidal2:" + a.id;
   let hit = await kvGet(key);
-  if (!(hit?.id || Date.now() - hit?.t < 30 * 864e5)) {
+  if (!(hit?.id || Date.now() - hit?.t < 864e5)) {
     if (!cfg.tidalId || !cfg.tidalSecret) return;
     try {
       const codes = (r?.identifiers || []).filter((i) => i.type === "Barcode").map((i) => i.value);
-      hit = { id: await findAlbum(a, codes, cfg.tidalId, cfg.tidalSecret), t: Date.now() };
+      hit = { ...(await findAlbum(a, codes, cfg.tidalId, cfg.tidalSecret)), t: Date.now() };
       kvSet(key, hit);
-    } catch { return; } // dann bleibt es bei der Suche
+    } catch (e) { // dann bleibt es bei der Suche
+      say(e.status === 400 && e.login ? "Tidal lehnt Client-ID oder Secret ab." : e.message);
+      return;
+    }
   }
+  say(hit.note);
   if (!hit.id) return;
   link.href = tidalAlbumUrl(hit.id);
   link.textContent = "In Tidal öffnen";
@@ -942,6 +951,7 @@ $("settingsBtn").addEventListener("click", () => {
   $("tidalId").value = cfg.tidalId;
   $("tidalSecret").value = cfg.tidalSecret;
   $("seriesFirst").checked = localStorage.getItem("platten.seriesFirst") === "1";
+  $("version").textContent = VERSION;
   $("who").textContent = cfg.user;
   openLayer($("settings"), $("settings").querySelector("h2"));
 });

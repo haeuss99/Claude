@@ -115,6 +115,9 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 .notes { white-space: pre-line; overflow-wrap: anywhere; padding-bottom: 12px; }
 .row.end { margin-top: 24px; }
 
+.tidal-note { margin-top: 10px; overflow-wrap: anywhere; }
+.version { margin-top: 28px; color: var(--dim); }
+
 /* Hinzufügen */
 .add { position: fixed; z-index: 10; inset: 0; background: var(--bg); display: flex; flex-direction: column; padding-top: env(safe-area-inset-top); }
 .add-top { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; min-height: 56px; padding: 0 8px; }

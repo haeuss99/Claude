@@ -35,7 +35,8 @@ async function cacheFirst(req) {
 }
 async function networkFirst(req) {
   try {
-    return await store(req, await fetch(req));
+    // no-cache: beim Server nachfragen, damit Updates sofort ankommen
+    return await store(req, await fetch(req, { cache: "no-cache" }));
   } catch (err) {
     const hit = await caches.match(req, { ignoreSearch: true });
     if (hit) return hit;
