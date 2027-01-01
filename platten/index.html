@@ -60,10 +60,12 @@
         <option value="added">Zuletzt hinzugefügt</option>
       </select>
     </div>
+    <button type="button" id="laterBtn" class="btn later-btn" hidden></button>
     <p id="syncMsg" class="sync" role="status"></p>
     <p id="loadMsg" class="sync"></p>
   </header>
   <main id="grid" class="grid"></main>
+  <div id="gridEnd"></div>
   <nav class="addbar" aria-label="Album hinzufügen">
     <button type="button" class="btn primary" data-add="barcode">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14M8 5v14M11 5v14M15 5v14M17 5v14M20 5v14"/></svg>Barcode</button>
@@ -108,6 +110,10 @@
       <input id="addQ" type="search" aria-label="Discogs durchsuchen" placeholder="Künstler und Album oder Barcode" autocomplete="off" />
       <button class="btn primary">Suchen</button>
     </form>
+    <div id="laterInfo" class="later-info" hidden>
+      <img id="laterPhoto" alt="Foto vom Scannen" />
+      <div><p id="laterText"></p><button type="button" class="btn danger" id="laterDrop">Von der Liste nehmen</button></div>
+    </div>
     <div class="seg" id="fmtSeg" role="group" aria-label="Format">
       <button type="button" data-v="" aria-pressed="true">Alle</button>
       <button type="button" data-v="Vinyl" aria-pressed="false">LP</button>
@@ -128,6 +134,14 @@
 <section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Einstellungen" hidden>
   <div class="sheet-body">
     <div class="sheet-top"><h2 tabindex="-1">Einstellungen</h2><button type="button" class="btn plain" id="settingsClose">Fertig</button></div>
+    <h3>Anzeige</h3>
+    <p>Im Regal kannst du auch mit zwei Fingern zoomen.</p>
+    <div class="stepper" role="group" aria-label="Alben pro Zeile">
+      <span>Alben pro Zeile</span>
+      <button type="button" class="btn" id="colsLess" aria-label="Weniger">−</button>
+      <output id="colsNow"></output>
+      <button type="button" class="btn" id="colsMore" aria-label="Mehr">+</button>
+    </div>
     <h3>Cover-Erkennung</h3>
     <p>Zum Erkennen wird das Foto an Google Gemini geschickt. Dafür brauchst du einen API-Schlüssel von <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>. Barcode und Suche funktionieren auch ohne.</p>
     <label for="geminiKey">Gemini-Schlüssel</label>
@@ -139,7 +153,7 @@
     <label for="tidalSecret">Client-Secret</label>
     <input id="tidalSecret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
     <h3>Serienmodus</h3>
-    <p>Mit „Serie an“ im Barcode-Scanner werden eindeutige Treffer ohne Nachfrage hinzugefügt.</p>
+    <p>Mit „Serie an“ im Barcode-Scanner werden eindeutige Treffer ohne Nachfrage hinzugefügt. Alles andere kommt auf die Liste „Später klären“ auf diesem Gerät.</p>
     <label class="check-row"><input type="checkbox" id="seriesFirst" /><span>Auch bei mehreren Ausgaben desselben Albums nicht fragen und die erste nehmen (Deutschland, dann Europa)</span></label>
     <h3>Discogs</h3>
     <p>Angemeldet als <strong id="who"></strong>. Ob andere deine Sammlung sehen können, stellst du in den <a href="https://www.discogs.com/settings/privacy" target="_blank" rel="noopener">Discogs-Privatsphäre-Einstellungen</a> ein.</p>

@@ -1,11 +1,11 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
   isBarcode, rankResults, autoPick, euro, searchWords, searchHit, trackTitles, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
-  tidalAlbumUrl, tidalAppUrl, isMac,
+  tidalAlbumUrl, tidalAppUrl, isMac, colsFor, maxCols,
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.7 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.8 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -209,44 +209,156 @@ function coverEl(src, artist, title) {
   return box;
 }
 
+let genreKey = "";
+function renderGenres() {
+  const tally = new Map();
+  for (const a of items) for (const g of a.genres) tally.set(g, (tally.get(g) || 0) + 1);
+  if (view.genre && !tally.has(view.genre)) view.genre = "";
+  const key = JSON.stringify([...tally]);
+  if (key !== genreKey) {
+    genreKey = key;
+    const genres = [...tally.keys()].sort((a, b) => a.localeCompare(b, "de"));
+    $("genre").replaceChildren(h("option", { value: "" }, "Alle Genres"), ...genres.map((g) => h("option", { value: g }, `${g} (${tally.get(g)})`)));
+  }
+  $("genre").value = view.genre;
+}
+
+// Karten werden wiederverwendet und nur neu gebaut, wenn sich ihr Inhalt ändert.
+let cards = new Map(); // Exemplar-Nummer -> { el, key, a, song }
+
+function cardFor(a, tab, song, meta) {
+  const key = [a.title, a.artist, a.cover, tab, song, meta].join("\n");
+  let c = cards.get(a.instance);
+  if (c?.key !== key) {
+    c = { key };
+    const now = c;
+    c.el = h("button", { type: "button", className: "card", ariaLabel: [a.title, a.artist, song, meta].filter(Boolean).join(", "), onclick: () => openDetail(now.a, now.song) },
+      tab !== null && h("span", { className: "tab" + (tab ? " on" : ""), ariaHidden: "true" }, tab),
+      coverEl(a.cover, a.artist, a.title),
+      h("span", { className: "c-title" }, a.title),
+      h("span", { className: "c-artist" }, a.artist),
+      song && h("span", { className: "c-song" }, "♪ " + song),
+      h("span", { className: "c-meta" }, meta));
+  }
+  c.a = a;
+  c.song = song;
+  return c;
+}
+
 function render() {
   const lp = items.filter((a) => a.kinds.includes("lp")).length;
   const cd = items.filter((a) => a.kinds.includes("cd")).length;
   $("counts").textContent = items.length ? `${lp} LP · ${cd} CD` : "";
+  renderGenres();
 
-  const tally = new Map();
-  for (const a of items) for (const g of a.genres) tally.set(g, (tally.get(g) || 0) + 1);
-  const genres = [...tally.keys()].sort((a, b) => a.localeCompare(b, "de"));
-  if (view.genre && !tally.has(view.genre)) view.genre = "";
-  $("genre").replaceChildren(h("option", { value: "" }, "Alle Genres"), ...genres.map((g) => h("option", { value: g }, `${g} (${tally.get(g)})`)));
-  $("genre").value = view.genre;
-
-  const list = filterItems(items, { ...view, priceOf, tracksOf });
-  const nodes = [];
-  const words = searchWords(view.q);
-  let group = "";
-  for (const a of list) {
-    const g = groupOf(a, view.sort);
-    const first = g && g !== group;
-    const song = words.length ? searchHit(a, words, tracksOf(a)) : "";
-    group = g;
-    nodes.push(
-      h("button", { type: "button", className: "card", onclick: () => openDetail(a, song) },
-        g && h("span", { className: "tab" + (first ? " on" : ""), ariaHidden: "true" }, first ? g : ""),
-        coverEl(a.cover, a.artist, a.title),
-        h("span", { className: "c-title" }, a.title),
-        h("span", { className: "c-artist" }, a.artist),
-        song && h("span", { className: "c-song" }, "♪ " + song),
-        h("span", { className: "c-meta" }, [view.sort === "value" && (priceOf(a) ? "ab " + euro(priceOf(a)) : prices[a.id] ? "kein Angebot" : "Preis folgt"), kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "))));
-  }
-  if (!nodes.length) {
-    nodes.push(h("p", { className: "empty" },
+  shown = filterItems(items, { ...view, priceOf, tracksOf });
+  // Gleiche Ansicht (nur neue Daten): so viele Reihen behalten, wie schon geladen sind.
+  const key = JSON.stringify(view);
+  const count = key === shownKey ? built : 0;
+  shownKey = key;
+  built = 0;
+  $("grid").style.setProperty("--tabw", view.sort === "year" ? "86px" : "38px");
+  $("grid").replaceChildren();
+  if (shown.length) addCards(Math.max(count, chunk()));
+  else {
+    $("grid").append(h("p", { className: "empty" },
       items.length ? "Kein Album passt zu Suche und Filter."
         : syncing ? "" : "Noch keine Alben. Scanne unten den ersten Barcode oder ein Cover."));
   }
-  $("grid").style.setProperty("--tabw", view.sort === "year" ? "86px" : "38px");
-  $("grid").replaceChildren(...nodes);
 }
+
+// Nur der Anfang des Regals wird gebaut, der Rest beim Scrollen. Das hält große Sammlungen flüssig.
+let shown = [];
+let shownKey = "";
+let built = 0;
+const chunk = () => Math.max(60, cols * 12);
+
+function addCards(n) {
+  const words = searchWords(view.q);
+  const end = Math.min(shown.length, built + n);
+  const nodes = [];
+  for (; built < end; built++) {
+    const a = shown[built];
+    const g = groupOf(a, view.sort);
+    const first = g && (!built || g !== groupOf(shown[built - 1], view.sort));
+    const song = words.length ? searchHit(a, words, tracksOf(a)) : "";
+    const price = view.sort === "value" && (priceOf(a) ? "ab " + euro(priceOf(a)) : prices[a.id] ? "kein Angebot" : "Preis folgt");
+    const c = cardFor(a, g ? (first ? g : "") : null, song, [price, kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "));
+    cards.set(a.instance, c);
+    nodes.push(c.el);
+  }
+  $("grid").append(...nodes);
+  // neu beobachten, damit sofort weitergebaut wird, falls das Ende noch sichtbar ist
+  more.disconnect();
+  if (built < shown.length) more.observe($("gridEnd"));
+}
+const more = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) addCards(chunk()); }, { rootMargin: "1800px" });
+
+// --- Alben pro Zeile (Zwei-Finger-Zoom oder Einstellungen) ---
+
+const grid = $("grid");
+let cols = 0;
+const gridWidth = () => {
+  const css = getComputedStyle(grid);
+  return grid.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight);
+};
+
+function applyCols(n) {
+  cols = n;
+  grid.style.setProperty("--cols", n);
+  const tile = gridWidth() / n;
+  grid.classList.toggle("small", tile < 125);
+  grid.classList.toggle("tiny", tile < 90);
+  $("colsNow").textContent = n;
+  $("colsLess").disabled = n <= 1;
+  $("colsMore").disabled = n >= maxCols(gridWidth());
+}
+function layoutCols() {
+  if (grid.clientWidth) applyCols(colsFor(gridWidth(), Number(localStorage.getItem("platten.tile"))));
+}
+
+/** Spaltenzahl ändern; das Album an der Stelle (x, y) bleibt dabei an seinem Platz. */
+function setCols(n, x, y) {
+  n = Math.min(maxCols(gridWidth()), Math.max(1, n));
+  if (n === cols) return;
+  const card = x === undefined ? null : document.elementFromPoint(x, y)?.closest(".card");
+  const top = card?.getBoundingClientRect().top;
+  applyCols(n);
+  cfg.set("tile", String(gridWidth() / n)); // als Breite merken, damit es nach dem Drehen passt
+  if (card) scrollBy(0, card.getBoundingClientRect().top - top);
+}
+
+let pinch = null; // { dist, cols } beim Aufsetzen des zweiten Fingers
+function zoomTo(scale, x, y) {
+  const want = pinch.cols / scale;
+  if (Math.abs(want - cols) > 0.6) setCols(Math.round(want), x, y);
+}
+const spread = (t) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+grid.addEventListener("touchstart", (e) => { pinch = e.touches.length === 2 ? { dist: spread(e.touches), cols } : null; }, { passive: true });
+grid.addEventListener("touchmove", (e) => {
+  if (!pinch || e.touches.length !== 2) return;
+  if (e.cancelable) e.preventDefault();
+  const t = e.touches;
+  zoomTo(spread(t) / pinch.dist, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2);
+}, { passive: false });
+for (const type of ["touchend", "touchcancel"]) grid.addEventListener(type, () => { pinch = null; });
+// Trackpad am Mac: Safari schickt gesture-Ereignisse, andere Browser Strg+Mausrad.
+const touch = navigator.maxTouchPoints > 0;
+grid.addEventListener("gesturestart", (e) => { e.preventDefault(); if (!touch) pinch = { cols }; });
+grid.addEventListener("gesturechange", (e) => { e.preventDefault(); if (!touch && pinch) zoomTo(e.scale, e.clientX, e.clientY); });
+grid.addEventListener("gestureend", () => { if (!touch) pinch = null; });
+let wheel = 0;
+grid.addEventListener("wheel", (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  wheel += e.deltaY;
+  if (Math.abs(wheel) < 30) return;
+  setCols(cols + Math.sign(wheel), e.clientX, e.clientY);
+  wheel = 0;
+}, { passive: false });
+addEventListener("resize", layoutCols);
+$("colsLess").addEventListener("click", () => setCols(cols - 1));
+$("colsMore").addEventListener("click", () => setCols(cols + 1));
 
 function segment(el, onPick) {
   el.addEventListener("click", (e) => {
@@ -336,7 +448,8 @@ async function openDetail(a, song = "") {
       h("a", { className: "btn", href: discogsUrl(a.id), target: "_blank", rel: "noopener" }, "Auf Discogs ansehen")),
     h("p", { className: "hint tidal-note", hidden: true }),
     more,
-    h("div", { className: "row end" }, del));
+    h("div", { className: "row end" },
+      h("button", { type: "button", className: "btn", onclick: () => { closeLayer($("detail")); openSwap(a); } }, "Andere Ausgabe wählen"), del));
   openLayer($("detail"), $("detailBody"));
   $("detail").scrollTop = $("detailBody").scrollTop = 0;
 
@@ -426,7 +539,7 @@ function details(a, r, song) {
 
 const video = $("video");
 let stream = null;
-let mode = ""; // barcode | cover | text
+let mode = ""; // barcode | cover | text | swap (Ausgabe tauschen) | later (Merkliste)
 let scanRun = 0; // erhöht sich bei jedem Start/Stopp; alte Schleifen beenden sich dann
 let zxing = null;
 
@@ -553,7 +666,8 @@ document.addEventListener("visibilitychange", () => {
 
 // ---------- Hinzufügen ----------
 
-const TITLES = { barcode: "Barcode scannen", cover: "Cover scannen", text: "Album suchen" };
+const TITLES = { barcode: "Barcode scannen", cover: "Cover scannen", text: "Album suchen", swap: "Ausgabe tauschen", later: "Später klären" };
+const scanning = () => mode === "barcode" || mode === "cover";
 
 function openAdd(m) {
   mode = m;
@@ -577,6 +691,7 @@ function closeAdd() {
   stopCamera();
   closeLayer($("add"));
   loadExtras();
+  if (mode === "swap") openDetail(items.find((x) => x.instance === swapFor.instance) || swapFor);
 }
 
 function showCamera() {
@@ -599,9 +714,10 @@ function showCamera() {
 
 function showResults() {
   scanRun++;
-  $("addTitle").textContent = mode === "text" ? TITLES.text : "Welche Ausgabe?";
+  $("addTitle").textContent = scanning() ? "Welche Ausgabe?" : TITLES[mode];
   $("camView").hidden = true;
   $("resView").hidden = false;
+  $("laterInfo").hidden = mode !== "later";
   showResultList([]);
 }
 
@@ -728,6 +844,7 @@ async function recognizeCover(blob) {
 let searchRun = 0;
 let fmt = "";
 let lastQueries = null;
+let onlyMaster = 0; // beim Tauschen nur Ausgaben desselben Albums zeigen
 function setFormat(v) { fmt = v; setSegment($("fmtSeg"), v); }
 
 segment($("fmtSeg"), (v) => {
@@ -748,6 +865,7 @@ $("searchForm").addEventListener("submit", (e) => {
   e.preventDefault();
   const q = $("addQ").value.trim();
   if (!q) return;
+  onlyMaster = 0;
   $("addQ").blur();
   runSearch(isBarcode(q) ? barcodeVariants(q).map((barcode) => ({ barcode })) : [{ q }]);
 });
@@ -759,7 +877,9 @@ async function runSearch(queries) {
   showResultList([], true);
   $("resMsg").textContent = "Discogs wird durchsucht …";
   try {
-    const results = await findReleases(queries, fmt);
+    let results = await findReleases(queries, fmt);
+    const same = onlyMaster ? results.filter((r) => r.master_id === onlyMaster) : [];
+    if (same.length) results = same;
     if (run === searchRun) showFound(results, queries);
   } catch (e) {
     if (run !== searchRun) return;
@@ -795,25 +915,39 @@ const isOwn = (r) => items.some((a) => a.id === r.id) || fresh.has(r.id);
 
 function showResultList(list, loading = false) {
   hits = list;
-  owned = hits.some(isOwn);
-  picked = owned ? null : hits[0] || null;
+  owned = mode !== "swap" && hits.some(isOwn);
+  picked = owned || mode === "swap" ? null : hits[0] || null;
   $("resList").replaceChildren(...hits.map(resultRow));
   document.querySelector(".res-scroll").scrollTop = 0;
   updateBar(loading);
 }
 
-/** Neues Album: rechts „Hinzufügen“. Schon vorhanden oder nichts gefunden: rechts „Weiter scannen“. */
+/**
+ * Rechts steht immer der naheliegende nächste Schritt: bei neuen Alben „Hinzufügen“,
+ * bei schon vorhandenen oder ohne Treffer weiter zum nächsten.
+ */
 function updateBar(loading = false) {
   const main = $("resMain"), alt = $("resAlt");
-  const canScan = mode !== "text";
-  const next = canScan && !loading && (owned || !hits.length);
-  main.textContent = next ? "Weiter scannen" : "Hinzufügen";
-  main.onclick = next ? showCamera : addPicked;
-  main.disabled = !next && !picked;
-  alt.textContent = next ? "Trotzdem hinzufügen" : "Weiter scannen";
-  alt.onclick = next ? addPicked : showCamera;
-  alt.hidden = next ? !picked : !canScan;
+  const set = (btn, text, action, { hidden = false, disabled = false } = {}) =>
+    Object.assign(btn, { textContent: text, onclick: action, hidden, disabled });
   for (const b of $("resList").querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.id) === picked?.id));
+
+  if (mode === "swap") {
+    set(main, "Gegen diese tauschen", swapPicked, { disabled: !picked || picked.id === swapFor.id });
+    set(alt, "", null, { hidden: true });
+    return;
+  }
+  const go = mode === "later" ? skipLater : showCamera;
+  const goText = mode === "later" ? "Überspringen" : "Weiter scannen";
+  const canGo = mode !== "text";
+  if (canGo && !loading && (owned || (!hits.length && mode !== "later"))) {
+    if (mode === "later") set(main, "Erledigt", dropLater);
+    else set(main, goText, go);
+    set(alt, "Trotzdem hinzufügen", addPicked, { hidden: !picked });
+  } else {
+    set(main, "Hinzufügen", addPicked, { disabled: !picked });
+    set(alt, goText, go, { hidden: !canGo });
+  }
 }
 
 function resultRow(r) {
@@ -826,7 +960,8 @@ function resultRow(r) {
       h("b", {}, title),
       h("span", {}, [kindLabel(kindsOf(r.format)), r.year, r.country].filter(Boolean).join(" · ")),
       h("span", {}, [r.label?.[0], r.catno !== "none" && r.catno].filter(Boolean).join(" · ")),
-      isOwn(r) ? h("em", {}, "Schon in deiner Sammlung") : other ? h("em", {}, "Du hast eine andere Ausgabe") : null),
+      mode === "swap" && r.id === swapFor.id ? h("em", {}, "Deine jetzige Ausgabe")
+        : isOwn(r) ? h("em", {}, "Schon in deiner Sammlung") : other && mode !== "swap" ? h("em", {}, "Du hast eine andere Ausgabe") : null),
     h("span", { className: "check", ariaHidden: "true" })));
 }
 
@@ -849,14 +984,14 @@ async function collect(id, title, info = "") {
   return entry.instance_id;
 }
 
-async function loadAdded(id, instance) {
+async function loadAdded(id, instance, folder = 1) {
   try {
     const r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
     kvSet("release:" + id, r);
     setExtras(r);
     saveExtras();
     if (fresh.get(id) !== instance) return; // inzwischen rückgängig gemacht
-    if (!items.some((a) => a.instance === instance)) items.push(toItem(r, { instance_id: instance }));
+    if (!items.some((a) => a.instance === instance)) items.push(toItem(r, { instance_id: instance, folder_id: folder }));
     saveItems();
     render();
   } catch {
@@ -879,10 +1014,116 @@ async function addRelease(id, title, btn) {
   }
   toast(`„${title}“ hinzugefügt`);
   // Gleich weiter zum nächsten Album, wenn gescannt wird.
-  if (run === searchRun && mode !== "text" && !$("add").hidden) showCamera();
+  if (run === searchRun && !$("add").hidden) {
+    if (scanning()) showCamera();
+    else if (mode === "later") dropLater();
+  }
   await loadAdded(id, instance);
   if (run === searchRun && mode === "text") showResultList(hits);
 }
+
+// --- Ausgabe tauschen ---
+
+let swapFor = null;
+
+function openSwap(a) {
+  mode = "swap";
+  swapFor = a;
+  onlyMaster = a.master;
+  openLayer($("add"), $("addTitle"));
+  $("addQ").value = `${/^various$/i.test(a.artist) ? "" : a.artist} ${a.title}`.trim();
+  setFormat(a.kinds[0] === "lp" ? "Vinyl" : a.kinds[0] === "cd" ? "CD" : "");
+  showResults();
+  runSearch([{ artist: /^various$/i.test(a.artist) ? "" : a.artist, release_title: a.title }, { q: $("addQ").value }]);
+}
+
+async function swapPicked() {
+  const old = swapFor, to = picked, run = searchRun;
+  const btn = $("resMain");
+  btn.disabled = true;
+  btn.textContent = "Wird getauscht …";
+  let entry;
+  try {
+    // Erst die neue Ausgabe anlegen, dann die alte löschen: so geht bei einem Fehler nichts verloren.
+    entry = await discogs(`${collectionPath()}/${old.folder || 1}/releases/${to.id}`, { method: "POST" });
+  } catch (e) {
+    if (run === searchRun) updateBar();
+    toast(e.message);
+    return;
+  }
+  changes++;
+  fresh.set(to.id, entry.instance_id);
+  let message = "Ausgabe getauscht";
+  try {
+    await discogs(`${collectionPath()}/${old.folder}/releases/${old.id}/instances/${old.instance}`, { method: "DELETE" });
+    changes++;
+    items = items.filter((x) => x.instance !== old.instance);
+  } catch {
+    message = "Neue Ausgabe ist drin, die alte ließ sich nicht entfernen. Bitte einzeln löschen.";
+  }
+  await loadAdded(to.id, entry.instance_id, old.folder || 1);
+  saveItems();
+  render();
+  toast(message);
+  if (run !== searchRun || $("add").hidden) return;
+  swapFor = items.find((x) => x.instance === entry.instance_id) || old;
+  closeAdd();
+}
+
+// --- Merkliste „Später klären“ ---
+
+let later = []; // { code, photo, after, count, t }
+let laterAt = 0;
+
+function saveLater() {
+  kvSet("later", later);
+  showLaterCount();
+}
+function showLaterCount() {
+  $("laterBtn").hidden = !later.length;
+  $("laterBtn").textContent = `${later.length} ${later.length === 1 ? "Album" : "Alben"} später klären`;
+}
+
+/** Kleines Foto vom gerade gescannten Ausschnitt, damit man die CD wiedererkennt. */
+function snapshot() {
+  const c = document.createElement("canvas");
+  c.width = 480;
+  c.height = Math.round((480 * canvas.height) / canvas.width);
+  c.getContext("2d").drawImage(canvas, 0, 0, c.width, c.height);
+  return c.toDataURL("image/jpeg", 0.6);
+}
+
+$("laterBtn").addEventListener("click", () => {
+  mode = "later";
+  laterAt = 0;
+  openLayer($("add"), $("addTitle"));
+  showLater();
+});
+
+function showLater() {
+  if (!later.length) { closeAdd(); toast("Alles geklärt"); return; }
+  laterAt %= later.length;
+  const e = later[laterAt];
+  $("addQ").value = e.code;
+  setFormat("");
+  onlyMaster = 0;
+  showResults();
+  $("addTitle").textContent = `Später klären, ${laterAt + 1} von ${later.length}`;
+  $("laterPhoto").src = e.photo;
+  $("laterText").textContent = (e.count ? `${e.count} mögliche Ausgaben.` : "Barcode bei Discogs unbekannt.")
+    + (e.after ? ` Gescannt nach „${e.after}“.` : "");
+  runSearch(barcodeVariants(e.code).map((barcode) => ({ barcode })));
+}
+function skipLater() {
+  laterAt++;
+  showLater();
+}
+function dropLater() {
+  later.splice(laterAt, 1);
+  saveLater();
+  showLater();
+}
+$("laterDrop").addEventListener("click", dropLater);
 
 // --- Serienmodus ---
 
@@ -946,11 +1187,11 @@ function beep(...tones) {
   });
 }
 
-/** Ein gescannter Code im Serienmodus: selbst hinzufügen oder bei Unklarheit nachfragen. */
+/** Ein gescannter Code im Serienmodus: selbst hinzufügen oder bei Unklarheit auf die Merkliste setzen. */
 async function seriesAdd(code, run) {
-  const queries = barcodeVariants(code).map((barcode) => ({ barcode }));
+  const photo = snapshot(); // sofort, bevor die Kamera das nächste Bild liefert
   try {
-    const found = await findReleases(queries, "");
+    const found = await findReleases(barcodeVariants(code).map((barcode) => ({ barcode })), "");
     if (run !== scanRun) return;
     const own = found.find(isOwn);
     if (own) {
@@ -961,11 +1202,12 @@ async function seriesAdd(code, run) {
     const pick = autoPick(found, localStorage.getItem("platten.seriesFirst") === "1");
     if (!pick) {
       beep(440, 330);
-      $("addQ").value = code;
-      setFormat("");
-      lastQueries = queries;
-      showResults();
-      showFound(found, queries);
+      const known = later.some((e) => e.code === code);
+      if (!known) {
+        later.push({ code, photo, after: lastAdded?.title || "", count: found.length, t: Date.now() });
+        saveLater();
+      }
+      setLast(`${known ? "Steht schon auf der Liste" : "Für später gemerkt"}: ${found.length ? cleanName(found[0].title) : code}`);
       return;
     }
     const more = found.length > 1 ? ` (erste von ${found.length} Ausgaben)` : "";
@@ -1014,6 +1256,8 @@ $("logout").addEventListener("click", async () => {
   items = [];
   prices = {};
   tracks = {};
+  later = [];
+  cards = new Map();
   await kv("readwrite", (s) => s.clear());
   closeLayer($("settings"));
   start();
@@ -1044,6 +1288,9 @@ async function start() {
   $("library").hidden = !ready;
   if (!ready) return;
   $("sort").value = view.sort;
+  layoutCols();
+  later = (await kvGet("later")) || [];
+  showLaterCount();
   items = (await kvGet("items")) || [];
   prices = (await kvGet("prices")) || {};
   tracks = (await kvGet("tracks")) || {};

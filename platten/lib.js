@@ -56,7 +56,10 @@ export function toItem(info, entry = {}) {
   };
 }
 
-const haystack = (a) => fold([a.artist, a.title, a.label, a.year || "", a.format, ...a.genres].join(" "));
+// Suchtexte einmal vorbereiten und merken, sonst wird Tippen bei großen Sammlungen zäh.
+const memo = (make) => { const seen = new WeakMap(); return (o) => seen.get(o) ?? (seen.set(o, make(o)), seen.get(o)); };
+const haystack = memo((a) => fold([a.artist, a.title, a.label, a.year || "", a.format, ...a.genres].join(" ")));
+const foldedTracks = memo((tracks) => tracks.map(fold));
 export const searchWords = (q) => fold(q).split(/\s+/).filter(Boolean);
 
 /** Songtitel aus einer Discogs-Ausgabe, ohne Zwischenüberschriften. */
@@ -71,8 +74,12 @@ export function searchHit(a, words, tracks = []) {
   const hay = haystack(a);
   const rest = words.filter((w) => !hay.includes(w));
   if (!rest.length) return "";
-  return tracks.find((t) => { const f = fold(t); return rest.every((w) => f.includes(w)); }) ?? null;
+  const i = foldedTracks(tracks).findIndex((f) => rest.every((w) => f.includes(w)));
+  return i < 0 ? null : tracks[i];
 }
+
+const collator = new Intl.Collator("de");
+const artistKey = memo((a) => sortName(a.artist));
 
 export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist", priceOf = () => 0, tracksOf = () => [] }) {
   const words = searchWords(q);
@@ -82,7 +89,7 @@ export function filterItems(items, { q = "", kind = "", genre = "", sort = "arti
     return !words.length || searchHit(a, words, tracksOf(a)) !== null;
   });
   const byArtist = (a, b) =>
-    sortName(a.artist).localeCompare(sortName(b.artist), "de") || (a.year || 9999) - (b.year || 9999) || a.title.localeCompare(b.title, "de");
+    collator.compare(artistKey(a), artistKey(b)) || (a.year || 9999) - (b.year || 9999) || collator.compare(a.title, b.title);
   if (sort === "year") return out.sort((a, b) => (a.year || 9999) - (b.year || 9999) || byArtist(a, b));
   if (sort === "added") return out.sort((a, b) => Date.parse(b.added) - Date.parse(a.added));
   // Teuerste zuerst; ohne bekannten Preis (0) ans Ende.
@@ -99,6 +106,13 @@ export function groupOf(a, sort) {
 }
 
 export const euro = (v) => v.toLocaleString("de", { style: "currency", currency: "EUR" });
+
+/** Alben pro Zeile bei dieser Breite; tile ist die gewünschte Cover-Breite (0 = Standard). */
+export const maxCols = (width) => Math.max(3, Math.floor(width / 62));
+export function colsFor(width, tile) {
+  const cols = tile ? Math.round(width / tile) : Math.floor((width + 18) / 176);
+  return Math.min(maxCols(width), Math.max(tile ? 1 : 2, cols));
+}
 
 /** UPC (12-stellig) und EAN (13-stellig, führende 0) sind derselbe Code. */
 export function barcodeVariants(code) {

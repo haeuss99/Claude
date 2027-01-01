@@ -42,6 +42,11 @@ label { display: block; font-weight: 600; margin-bottom: 6px; }
 .seg button[aria-pressed=true] { background: var(--ink); color: var(--bg); }
 .seg button:focus-visible { outline-offset: -3px; }
 
+.stepper { display: flex; align-items: center; gap: 10px; margin-top: 10px; }
+.stepper span { flex: 1; font-weight: 600; }
+.stepper .btn { width: 52px; font-size: 1.3rem; }
+.stepper output { min-width: 2ch; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
+
 /* Erster Start */
 .setup { max-width: 34rem; margin: 0 auto; padding: calc(48px + env(safe-area-inset-top)) 24px 48px; }
 .setup h1 { font-size: clamp(2rem, 11vw, 3rem); text-transform: uppercase; margin-bottom: 16px; }
@@ -57,13 +62,16 @@ label { display: block; font-weight: 600; margin-bottom: 6px; }
 .sync { color: var(--dim); margin-top: 8px; }
 .sync:empty { display: none; }
 
+.later-btn { margin-top: 10px; color: var(--accent); }
+
 /* Regal */
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(42vw, 168px), 1fr)); gap: 20px 14px;
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); align-content: start; gap: 20px 14px; min-height: 70vh;
+  touch-action: pan-y; /* Zwei-Finger-Zoom ändert die Spalten statt die Seite zu vergrößern */
   padding: 8px var(--pad) calc(110px + env(safe-area-inset-bottom)); }
 /* Reiter wie an den Trennkarten im Plattenladen */
 .tab { height: 27px; border-bottom: 3px solid var(--line); margin-bottom: 7px; flex: none; }
 .tab.on { border-color: var(--ink); }
-.card > .tab.on { background: linear-gradient(var(--ink) 0 0) left / var(--tabw, 38px) 100% no-repeat; color: var(--bg); font: 700 1.05rem/25px var(--head); padding-left: 13px; }
+.card > .tab.on { background: linear-gradient(var(--ink) 0 0) left / min(var(--tabw, 38px), 100%) 100% no-repeat; color: var(--bg); font: 700 1.05rem/25px var(--head); padding-left: 13px; }
 .card { display: flex; flex-direction: column; min-width: 0; padding: 0; border: 0; background: none; text-align: left; }
 .cover { position: relative; aspect-ratio: 1; width: 100%; background: var(--tile); overflow: hidden; border-radius: 2px; }
 .cover img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -74,6 +82,15 @@ label { display: block; font-weight: 600; margin-bottom: 6px; }
 .c-title { font-weight: 600; }
 .c-artist, .c-meta { color: var(--dim); font-size: .9rem; }
 .c-song { color: var(--accent); font-size: .9rem; font-weight: 600; }
+.grid.small { gap: 14px 9px; }
+.small .c-title, .small .c-artist, .small .c-song { font-size: .78rem; }
+.small .c-meta { font-size: .72rem; }
+.small .cover { margin-bottom: 4px; }
+.tiny .c-title, .tiny .c-artist, .tiny .c-meta { display: none; }
+.tiny .nocover { font-size: .58rem; padding: 4px; }
+.tiny .tab { height: 21px; margin-bottom: 4px; }
+.card > .tab.on { white-space: nowrap; }
+.tiny > .card > .tab.on { font-size: .8rem; line-height: 19px; padding-left: 7px; background-size: min(calc(var(--tabw) * .7), 100%) 100%; }
 .empty { grid-column: 1 / -1; text-align: center; color: var(--dim); padding: 18vh 24px; }
 
 .addbar { position: fixed; z-index: 2; inset: auto 0 0; display: flex; justify-content: center; gap: 10px;
@@ -151,6 +168,10 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
 .thumbbar .btn { flex: 1; max-width: 370px; min-height: 64px; padding: 0 10px; white-space: normal; line-height: 1.2; }
 .thumbbar .primary { flex: 1.6; font-size: 1.1rem; }
 .search-form { display: flex; gap: 10px; margin-bottom: 10px; }
+.later-info { display: flex; gap: 12px; align-items: center; margin-bottom: 12px; }
+.later-info img { width: 130px; border-radius: 4px; flex: none; }
+.later-info p { overflow-wrap: anywhere; margin-bottom: 4px; }
+.later-info .btn { padding: 0; border: 0; }
 .res-msg { padding: 14px 0; color: var(--dim); }
 .results ul { list-style: none; padding: 0; }
 .results li { border-top: 1px solid var(--line); }
@@ -172,6 +193,7 @@ summary { padding: 12px 0; font-weight: 600; cursor: pointer; }
   .filters { grid-template-columns: minmax(220px, 1fr) auto 190px 210px; }
   .filters input, .filters .seg { grid-column: auto; }
   .grid { gap: 26px 20px; }
+  .grid.small { gap: 14px 12px; }
   .sheet { align-items: stretch; justify-content: flex-end; }
   .sheet-body { width: 460px; max-height: none; border-radius: 0; padding-top: env(safe-area-inset-top); }
 }

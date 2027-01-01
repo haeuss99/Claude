@@ -60,6 +60,13 @@ test("Songsuche", () => {
   assert.equal(L.filterItems([jazz], { q: "mustapha", tracksOf: () => tracks }).length, 1);
   assert.equal(L.filterItems([jazz], { q: "mustapha" }).length, 0);
 });
+test("Alben pro Zeile", () => {
+  assert.equal(L.colsFor(358, 0), 2);
+  assert.equal(L.colsFor(1138, 0), 6);
+  assert.equal(L.colsFor(358, 358 / 4), 4);
+  assert.equal(L.colsFor(358, 358), 1);
+  assert.equal(L.colsFor(358, 1), 5);
+});
 test("Links", () => {
   assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
   assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");
