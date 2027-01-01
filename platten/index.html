@@ -46,7 +46,7 @@
       </button>
     </div>
     <div class="filters">
-      <input id="q" type="search" placeholder="Künstler, Album, Label, Jahr" aria-label="Sammlung durchsuchen" autocomplete="off" />
+      <input id="q" type="search" placeholder="Künstler, Album oder Song" aria-label="Sammlung durchsuchen" autocomplete="off" />
       <div class="seg" id="kindSeg" role="group" aria-label="Format">
         <button type="button" data-v="" aria-pressed="true">Alle</button>
         <button type="button" data-v="lp" aria-pressed="false">LP</button>
@@ -61,6 +61,7 @@
       </select>
     </div>
     <p id="syncMsg" class="sync" role="status"></p>
+    <p id="loadMsg" class="sync"></p>
   </header>
   <main id="grid" class="grid"></main>
   <nav class="addbar" aria-label="Album hinzufügen">

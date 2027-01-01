@@ -56,14 +56,30 @@ export function toItem(info, entry = {}) {
   };
 }
 
-export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist", priceOf = () => 0 }) {
-  const words = fold(q).split(/\s+/).filter(Boolean);
+const haystack = (a) => fold([a.artist, a.title, a.label, a.year || "", a.format, ...a.genres].join(" "));
+export const searchWords = (q) => fold(q).split(/\s+/).filter(Boolean);
+
+/** Songtitel aus einer Discogs-Ausgabe, ohne Zwischenüberschriften. */
+export const trackTitles = (r) =>
+  (r.tracklist || []).flatMap((t) => [t, ...(t.sub_tracks || [])]).filter((t) => t.type_ !== "heading" && t.title).map((t) => t.title);
+
+/**
+ * Passt das Album zur Suche? null = nein, "" = über Künstler, Album usw.,
+ * sonst der gefundene Song. "queen mustapha" darf Künstler und Song mischen.
+ */
+export function searchHit(a, words, tracks = []) {
+  const hay = haystack(a);
+  const rest = words.filter((w) => !hay.includes(w));
+  if (!rest.length) return "";
+  return tracks.find((t) => { const f = fold(t); return rest.every((w) => f.includes(w)); }) ?? null;
+}
+
+export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist", priceOf = () => 0, tracksOf = () => [] }) {
+  const words = searchWords(q);
   const out = items.filter((a) => {
     if (kind && !a.kinds.includes(kind)) return false;
     if (genre && !a.genres.includes(genre)) return false;
-    if (!words.length) return true;
-    const hay = fold([a.artist, a.title, a.label, a.year || "", a.format, ...a.genres].join(" "));
-    return words.every((w) => hay.includes(w));
+    return !words.length || searchHit(a, words, tracksOf(a)) !== null;
   });
   const byArtist = (a, b) =>
     sortName(a.artist).localeCompare(sortName(b.artist), "de") || (a.year || 9999) - (b.year || 9999) || a.title.localeCompare(b.title, "de");

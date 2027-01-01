@@ -1,11 +1,11 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
-  isBarcode, rankResults, autoPick, euro, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
+  isBarcode, rankResults, autoPick, euro, searchWords, searchHit, trackTitles, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
   tidalAlbumUrl,
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.5 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.6 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -120,61 +120,85 @@ async function runSync() {
     saveItems();
     $("syncMsg").textContent = "";
     render();
-    if (view.sort === "value") loadPrices();
+    loadExtras();
   } catch (e) {
     $("syncMsg").textContent = (items.length ? "Gespeicherter Stand. " : "") + e.message;
     if (!items.length) render();
   }
 }
 
-// ---------- Preise ----------
+// ---------- Preise und Songtitel ----------
 
-// Die Sammlungsliste enthält keine Preise, deshalb wird jedes Album einzeln abgefragt.
-// Discogs erlaubt 60 Anfragen pro Minute; der Abstand lässt Luft fürs Scannen nebenher.
-const PRICE_GAP = 1500;
+// Die Sammlungsliste enthält beides nicht, deshalb wird jedes Album einmal einzeln abgefragt.
+// Discogs erlaubt 60 Anfragen pro Minute; der Abstand lässt Luft für alles andere.
+const LOAD_GAP = 1500;
 const PRICE_AGE = 30 * 864e5;
 let prices = {}; // Release-Nummer -> { v: niedrigster Angebotspreis in Euro (0 = kein Angebot), t: Zeitpunkt }
-let pricing = false;
+let tracks = {}; // Release-Nummer -> Songtitel
+let loading = false;
+let open = 0; // Alben, die noch abgefragt werden
 
 const priceOf = (a) => prices[a.id]?.v || 0;
-const savePrices = () => kvSet("prices", prices);
-function setPrice(r) { prices[r.id] = { v: r.lowest_price || 0, t: r.fetched }; }
+const tracksOf = (a) => tracks[a.id] || [];
+function saveExtras() { kvSet("prices", prices); kvSet("tracks", tracks); }
+function setExtras(r) {
+  prices[r.id] = { v: r.lowest_price || 0, t: r.fetched };
+  tracks[r.id] = trackTitles(r);
+}
+const priceOld = (id) => !(Date.now() - prices[id]?.t < PRICE_AGE);
+const missing = (id) => !tracks[id] || (view.sort === "value" && priceOld(id));
 
-async function loadPrices() {
-  if (pricing) return;
-  pricing = true;
+/** Fortschritt nur zeigen, wenn er für die aktuelle Ansicht wichtig ist. */
+function showProgress(error = "") {
+  const n = `${open} ${open === 1 ? "Album" : "Alben"}`;
+  $("loadMsg").textContent =
+    view.sort === "value" ? (error ? "Preise unvollständig. " + error : open ? `Preise werden geladen, noch ${n} …` : "")
+      : view.q.trim() ? (error ? "Songtitel unvollständig. " + error : open ? `Songtitel werden noch geladen, es fehlen ${n} …` : "")
+        : "";
+}
+
+async function loadExtras() {
+  if (loading) return;
+  loading = true;
   const user = cfg.user;
-  const active = () => view.sort === "value" && cfg.token && user === cfg.user && !document.hidden && $("add").hidden;
-  const redraw = () => { const y = scrollY; render(); scrollTo(0, y); };
+  const active = () => cfg.token && user === cfg.user && !document.hidden && $("add").hidden;
+  const redraw = () => {
+    if (view.sort !== "value" && !view.q.trim()) return;
+    const y = scrollY;
+    render();
+    scrollTo(0, y);
+  };
   const tried = new Set();
   let error = "";
   try {
     while (active()) {
-      const ids = [...new Set(items.map((a) => a.id))].filter((id) => !tried.has(id) && !(Date.now() - prices[id]?.t < PRICE_AGE));
+      const ids = [...new Set(items.map((a) => a.id))].filter((id) => !tried.has(id) && missing(id));
+      open = ids.length;
+      showProgress();
       if (!ids.length) break;
-      $("syncMsg").textContent = `Preise werden geladen, noch ${ids.length} ${ids.length === 1 ? "Album" : "Alben"} …`;
-      tried.add(ids[0]);
-      let r = await kvGet("release:" + ids[0]);
+      const id = ids[0];
+      tried.add(id);
+      let r = await kvGet("release:" + id);
       const cached = r && Date.now() - r.fetched < PRICE_AGE;
       if (!cached) {
         try {
-          r = { ...(await discogs(`/releases/${ids[0]}?curr_abbr=EUR`)), fetched: Date.now() };
+          r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
         } catch (e) {
           if (e.status !== 404) throw e;
-          r = { id: ids[0], fetched: Date.now() }; // bei Discogs gelöschter Eintrag
+          r = { id, fetched: Date.now() }; // bei Discogs gelöschter Eintrag
         }
       }
       if (user !== cfg.user) break;
-      setPrice(r);
-      if (tried.size % 10 === 0) { savePrices(); redraw(); }
-      if (!cached) await new Promise((ok) => setTimeout(ok, PRICE_GAP));
+      setExtras(r);
+      if (tried.size % 10 === 0) { saveExtras(); redraw(); }
+      if (!cached) await new Promise((ok) => setTimeout(ok, LOAD_GAP));
     }
   } catch (e) { error = e.message; }
-  pricing = false;
+  loading = false;
   if (user !== cfg.user) return;
-  savePrices();
-  $("syncMsg").textContent = error && "Preise unvollständig. " + error;
-  redraw();
+  saveExtras();
+  showProgress(error);
+  if (tried.size) redraw();
 }
 
 function coverEl(src, artist, title) {
@@ -197,19 +221,22 @@ function render() {
   $("genre").replaceChildren(h("option", { value: "" }, "Alle Genres"), ...genres.map((g) => h("option", { value: g }, `${g} (${tally.get(g)})`)));
   $("genre").value = view.genre;
 
-  const list = filterItems(items, { ...view, priceOf });
+  const list = filterItems(items, { ...view, priceOf, tracksOf });
   const nodes = [];
+  const words = searchWords(view.q);
   let group = "";
   for (const a of list) {
     const g = groupOf(a, view.sort);
     const first = g && g !== group;
+    const song = words.length ? searchHit(a, words, tracksOf(a)) : "";
     group = g;
     nodes.push(
-      h("button", { type: "button", className: "card", onclick: () => openDetail(a) },
+      h("button", { type: "button", className: "card", onclick: () => openDetail(a, song) },
         g && h("span", { className: "tab" + (first ? " on" : ""), ariaHidden: "true" }, first ? g : ""),
         coverEl(a.cover, a.artist, a.title),
         h("span", { className: "c-title" }, a.title),
         h("span", { className: "c-artist" }, a.artist),
+        song && h("span", { className: "c-song" }, "♪ " + song),
         h("span", { className: "c-meta" }, [view.sort === "value" && (priceOf(a) ? "ab " + euro(priceOf(a)) : prices[a.id] ? "kein Angebot" : "Preis folgt"), kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "))));
   }
   if (!nodes.length) {
@@ -233,9 +260,9 @@ function setSegment(el, v) {
   for (const b of el.children) b.setAttribute("aria-pressed", String(b.dataset.v === v));
 }
 
-$("q").addEventListener("input", (e) => { view.q = e.target.value; render(); });
+$("q").addEventListener("input", (e) => { view.q = e.target.value; render(); showProgress(); loadExtras(); });
 $("genre").addEventListener("change", (e) => { view.genre = e.target.value; render(); });
-$("sort").addEventListener("change", (e) => { view.sort = e.target.value; cfg.set("sort", view.sort); render(); if (view.sort === "value") loadPrices(); });
+$("sort").addEventListener("change", (e) => { view.sort = e.target.value; cfg.set("sort", view.sort); render(); showProgress(); loadExtras(); });
 segment($("kindSeg"), (v) => { view.kind = v; render(); });
 
 // ---------- Fenster (Details, Hinzufügen, Einstellungen) ----------
@@ -269,7 +296,7 @@ for (const id of ["detail", "settings"]) {
 // ---------- Album-Details ----------
 
 let detailFor = null;
-async function openDetail(a) {
+async function openDetail(a, song = "") {
   detailFor = a;
   const more = h("div", { className: "more" }, h("p", { className: "hint" }, "Infos werden geladen …"));
   const del = h("button", { type: "button", className: "btn danger" }, "Aus Sammlung entfernen");
@@ -320,14 +347,14 @@ async function openDetail(a) {
     try {
       r = { ...(await discogs(`/releases/${a.id}?curr_abbr=EUR`)), fetched: Date.now() };
       kvSet(key, r);
-      setPrice(r);
-      savePrices();
+      setExtras(r);
+      saveExtras();
     } catch (e) {
       r = old;
       if (!r) more.replaceChildren(facts(a, {}), h("p", { className: "hint" }, e.message));
     }
   }
-  if (r) more.replaceChildren(...details(a, r));
+  if (r) more.replaceChildren(...details(a, r, song));
   linkTidal(tidal, a, r);
 }
 
@@ -368,13 +395,13 @@ function facts(a, r) {
   return h("dl", {}, rows.filter((x) => x[1]).map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v)))));
 }
 
-function details(a, r) {
+function details(a, r, song) {
   const out = [facts(a, r)];
-  const tracks = (r.tracklist || []).flatMap((t) => [t, ...(t.sub_tracks || [])]);
-  if (tracks.length) {
-    out.push(h("h3", {}, "Titel"), h("ol", { className: "tracks" }, tracks.map((t) =>
+  const list = (r.tracklist || []).flatMap((t) => [t, ...(t.sub_tracks || [])]);
+  if (list.length) {
+    out.push(h("h3", {}, "Titel"), h("ol", { className: "tracks" }, list.map((t) =>
       t.type_ === "heading" ? h("li", { className: "t-head" }, t.title)
-        : h("li", {},
+        : h("li", { className: song && t.title === song ? "t-hit" : "" },
           h("span", { className: "t-pos" }, t.position || ""),
           h("span", {}, t.title, t.artists?.length ? h("small", {}, artistText(t.artists)) : null),
           h("span", { className: "t-dur" }, t.duration || "")))));
@@ -542,7 +569,7 @@ function closeAdd() {
   searchRun++;
   stopCamera();
   closeLayer($("add"));
-  if (view.sort === "value") loadPrices();
+  loadExtras();
 }
 
 function showCamera() {
@@ -819,8 +846,8 @@ async function loadAdded(id, instance) {
   try {
     const r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
     kvSet("release:" + id, r);
-    setPrice(r);
-    savePrices();
+    setExtras(r);
+    saveExtras();
     if (fresh.get(id) !== instance) return; // inzwischen rückgängig gemacht
     if (!items.some((a) => a.instance === instance)) items.push(toItem(r, { instance_id: instance }));
     saveItems();
@@ -979,6 +1006,7 @@ $("logout").addEventListener("click", async () => {
   for (const k of ["token", "user", "gemini", "geminiModel", "tidalId", "tidalSecret"]) cfg.set(k, "");
   items = [];
   prices = {};
+  tracks = {};
   await kv("readwrite", (s) => s.clear());
   closeLayer($("settings"));
   start();
@@ -1011,6 +1039,7 @@ async function start() {
   $("sort").value = view.sort;
   items = (await kvGet("items")) || [];
   prices = (await kvGet("prices")) || {};
+  tracks = (await kvGet("tracks")) || {};
   const s = sync();
   render();
   await s;

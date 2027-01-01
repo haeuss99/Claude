@@ -73,6 +73,7 @@ label { display: block; font-weight: 600; margin-bottom: 6px; }
 .card > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c-title { font-weight: 600; }
 .c-artist, .c-meta { color: var(--dim); font-size: .9rem; }
+.c-song { color: var(--accent); font-size: .9rem; font-weight: 600; }
 .empty { grid-column: 1 / -1; text-align: center; color: var(--dim); padding: 18vh 24px; }
 
 .addbar { position: fixed; z-index: 2; inset: auto 0 0; display: flex; justify-content: center; gap: 10px;
@@ -108,6 +109,7 @@ dd { overflow-wrap: anywhere; }
 .tracks { list-style: none; padding: 0; }
 .tracks li { display: grid; grid-template-columns: 2.6rem 1fr auto; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); }
 .tracks .t-head { display: block; font-weight: 700; padding-top: 16px; }
+.t-hit { color: var(--accent); font-weight: 600; }
 .t-pos, .t-dur { color: var(--dim); font-variant-numeric: tabular-nums; }
 .tracks small { display: block; color: var(--dim); font-size: .85rem; }
 summary { padding: 12px 0; font-weight: 600; cursor: pointer; }

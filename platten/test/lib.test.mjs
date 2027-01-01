@@ -47,6 +47,19 @@ test("Serienmodus fügt nur Eindeutiges hinzu", () => {
   assert.equal(L.autoPick([a, c], true), null);
   assert.equal(L.autoPick([d, { ...d, id: 5 }], true), null);
 });
+test("Songsuche", () => {
+  const jazz = { artist: "Queen", title: "Jazz", year: 1978, kinds: [], genres: [] };
+  const tracks = L.trackTitles({ tracklist: [{ type_: "heading", title: "Seite A" }, { type_: "track", title: "Mustapha" },
+    { type_: "index", title: "Suite", sub_tracks: [{ type_: "track", title: "Déjà Vu" }] }] });
+  assert.deepEqual(tracks, ["Mustapha", "Suite", "Déjà Vu"]);
+  const hit = (q) => L.searchHit(jazz, L.searchWords(q), tracks);
+  assert.equal(hit("jazz"), "");
+  assert.equal(hit("deja"), "Déjà Vu");
+  assert.equal(hit("queen mustapha"), "Mustapha");
+  assert.equal(hit("mustapha suite"), null);
+  assert.equal(L.filterItems([jazz], { q: "mustapha", tracksOf: () => tracks }).length, 1);
+  assert.equal(L.filterItems([jazz], { q: "mustapha" }).length, 0);
+});
 test("Links", () => {
   assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
   assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");
