@@ -1,0 +1,43 @@
+// Start: node --test platten/test/lib.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import * as L from "../lib.js";
+
+test("Künstlernamen", () => {
+  assert.equal(L.cleanName("Queen (2)"), "Queen");
+  assert.equal(L.cleanName("Genesis (1970)x"), "Genesis (1970)x");
+  assert.equal(L.artistText([{ name: "Simon (5)", join: "&" }, { name: "Garfunkel" }]), "Simon & Garfunkel");
+  assert.equal(L.artistText([{ name: "A", join: "," }, { name: "B" }]), "A, B");
+});
+test("Formate", () => {
+  assert.deepEqual(L.kindsOf([{ name: "Vinyl" }]), ["lp"]);
+  assert.deepEqual(L.kindsOf(["SACD", "Album"]), ["cd"]);
+  assert.deepEqual(L.kindsOf([{ name: "Box Set" }, { name: "CD" }, { name: "Vinyl" }]), ["lp", "cd"]);
+  assert.deepEqual(L.kindsOf([{ name: "Cassette" }]), []);
+});
+test("Barcodes", () => {
+  assert.deepEqual(L.barcodeVariants("0077774644020"), ["077774644020", "0077774644020"]);
+  assert.deepEqual(L.barcodeVariants("5 099902 894225"), ["5099902894225"]);
+  assert.ok(L.isBarcode("5 099902 894225"));
+  assert.ok(!L.isBarcode("1984"));
+});
+test("Filtern und Sortieren", () => {
+  const mk = (artist, title, year, kinds) => ({ artist, title, year, kinds, genres: ["Rock"], label: "", format: "", added: "2020-01-0" + (year % 9 + 1) });
+  const all = [mk("The Who", "Tommy", 1969, ["lp"]), mk("Ärzte", "Debil", 1984, ["cd"]), mk("Motörhead", "Bomber", 1979, ["lp"])];
+  assert.deepEqual(L.filterItems(all, {}).map((a) => a.artist), ["Ärzte", "Motörhead", "The Who"]);
+  assert.equal(L.filterItems(all, { q: "motorhead 79" }).length, 1);
+  assert.equal(L.filterItems(all, { kind: "lp" }).length, 2);
+  assert.equal(L.groupOf(all[0], "artist"), "W");
+  assert.equal(L.groupOf(all[1], "artist"), "A");
+  assert.equal(L.groupOf(all[0], "year"), "1960er");
+});
+test("Links", () => {
+  assert.equal(L.tidalUrl({ artist: "AC/DC", title: "Back & Black" }), "https://tidal.com/search?q=AC%2FDC%20Back%20%26%20Black");
+  assert.equal(L.tidalUrl({ artist: "Various", title: "X" }), "https://tidal.com/search?q=X");
+});
+test("Gemini-Modellwahl", () => {
+  const m = (n) => ({ name: "models/" + n, supportedGenerationMethods: ["generateContent"] });
+  assert.deepEqual(L.pickFlashModels([m("gemini-2.5-flash"), m("gemini-3.5-flash-lite"), m("gemini-3.8-flash"), m("gemini-3.1-flash-image"), m("gemini-3-flash-preview")]),
+    ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-3.5-flash-lite"]);
+});
+test("Anmerkungen", () => assert.equal(L.plainNotes("Von [a=Queen] [url=http://x]hier[/url] [b]fett[/b]"), "Von Queen hier fett"));

@@ -1,0 +1,746 @@
+import {
+  toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
+  isBarcode, rankResults, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
+} from "./lib.js";
+
+const $ = (id) => document.getElementById(id);
+const DISCOGS = "https://api.discogs.com";
+const GEMINI = "https://generativelanguage.googleapis.com/v1beta/models";
+
+// ---------- Kleine Helfer ----------
+
+/** DOM-Element bauen. Texte landen immer als Text im Dokument, nie als HTML. */
+function h(tag, props = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k in el) el[k] = v;
+    else el.setAttribute(k, v);
+  }
+  el.append(...kids.flat().filter((k) => k !== null && k !== undefined && k !== false && k !== ""));
+  return el;
+}
+
+let toastTimer;
+function toast(text) {
+  $("toast").textContent = text;
+  $("toast").classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => $("toast").classList.remove("show"), 3200);
+}
+
+const cfg = {
+  get token() { return localStorage.getItem("platten.token") || ""; },
+  get user() { return localStorage.getItem("platten.user") || ""; },
+  // Der Schlüssel aus „Skizze → Foto“ wird mitbenutzt, falls er auf diesem Gerät sichtbar ist.
+  get gemini() { return localStorage.getItem("platten.gemini") || localStorage.getItem("skizze.key.gemini") || ""; },
+  set(k, v) { v ? localStorage.setItem("platten." + k, v) : localStorage.removeItem("platten." + k); },
+};
+
+// Kopie der Sammlung auf dem Gerät (IndexedDB), damit sie sofort und offline da ist.
+const dbReady = new Promise((ok) => {
+  try {
+    const r = indexedDB.open("platten", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => ok(r.result);
+    r.onerror = () => ok(null);
+  } catch { ok(null); }
+});
+async function kv(mode, fn) {
+  const db = await dbReady;
+  if (!db) return undefined;
+  return new Promise((ok) => {
+    const req = fn(db.transaction("kv", mode).objectStore("kv"));
+    req.onsuccess = () => ok(req.result);
+    req.onerror = () => ok(undefined);
+  });
+}
+const kvGet = (k) => kv("readonly", (s) => s.get(k));
+const kvSet = (k, v) => kv("readwrite", (s) => s.put(v, k));
+
+// ---------- Discogs ----------
+
+async function discogs(path, { method = "GET", token = cfg.token, retry = true } = {}) {
+  let res;
+  try {
+    res = await fetch(DISCOGS + path, { method, headers: { Authorization: "Discogs token=" + token } });
+  } catch {
+    // Discogs schickt bei ungültigem Token keine CORS-Header, im Browser sieht das wie ein Netzfehler aus.
+    throw new Error(navigator.onLine ? "Discogs antwortet nicht. Stimmt der Token noch?" : "Keine Internetverbindung.");
+  }
+  if (res.status === 429 && retry) {
+    await new Promise((r) => setTimeout(r, 20000));
+    return discogs(path, { method, token, retry: false });
+  }
+  if (res.status === 401) throw new Error("Discogs hat den Token abgelehnt.");
+  if (res.status === 429) throw new Error("Zu viele Anfragen an Discogs. Bitte eine Minute warten.");
+  if (!res.ok) throw new Error(`Discogs meldet Fehler ${res.status}.`);
+  return res.status === 204 ? null : res.json();
+}
+
+const collectionPath = () => `/users/${encodeURIComponent(cfg.user)}/collection/folders`;
+
+// ---------- Bibliothek ----------
+
+let items = [];
+const view = { q: "", kind: "", genre: "", sort: localStorage.getItem("platten.sort") || "artist" };
+let changes = 0; // zählt Hinzufügen/Löschen, damit ein laufender Abgleich nichts überschreibt
+let syncing = null;
+
+const saveItems = () => kvSet("items", items);
+
+function sync() {
+  syncing ||= runSync().finally(() => { syncing = null; });
+  return syncing;
+}
+
+async function runSync() {
+  const user = cfg.user;
+  $("syncMsg").textContent = items.length ? "" : "Sammlung wird geladen …";
+  try {
+    let found, before;
+    do {
+      before = changes;
+      found = new Map();
+      for (let page = 1, pages = 1; page <= pages; page++) {
+        const d = await discogs(`${collectionPath()}/0/releases?per_page=100&page=${page}&sort=added&sort_order=asc`);
+        pages = d.pagination.pages;
+        for (const r of d.releases) found.set(r.instance_id, toItem(r.basic_information, r));
+        if (pages > 1 && !items.length) $("syncMsg").textContent = `Sammlung wird geladen … ${found.size} von ${d.pagination.items}`;
+      }
+    } while (before !== changes);
+    if (user !== cfg.user) return; // zwischendurch abgemeldet
+    items = [...found.values()];
+    saveItems();
+    $("syncMsg").textContent = "";
+    render();
+  } catch (e) {
+    $("syncMsg").textContent = (items.length ? "Gespeicherter Stand. " : "") + e.message;
+    if (!items.length) render();
+  }
+}
+
+function coverEl(src, artist, title) {
+  const box = h("div", { className: "cover" }, h("span", { className: "nocover" }, h("b", {}, artist), title));
+  if (src) {
+    box.append(h("img", { src, alt: "", loading: "lazy", decoding: "async", onerror: (e) => e.target.remove() }));
+  }
+  return box;
+}
+
+function render() {
+  const lp = items.filter((a) => a.kinds.includes("lp")).length;
+  const cd = items.filter((a) => a.kinds.includes("cd")).length;
+  $("counts").textContent = items.length ? `${lp} LP · ${cd} CD` : "";
+
+  const tally = new Map();
+  for (const a of items) for (const g of a.genres) tally.set(g, (tally.get(g) || 0) + 1);
+  const genres = [...tally.keys()].sort((a, b) => a.localeCompare(b, "de"));
+  if (view.genre && !tally.has(view.genre)) view.genre = "";
+  $("genre").replaceChildren(h("option", { value: "" }, "Alle Genres"), ...genres.map((g) => h("option", { value: g }, `${g} (${tally.get(g)})`)));
+  $("genre").value = view.genre;
+
+  const list = filterItems(items, view);
+  const nodes = [];
+  let group = "";
+  for (const a of list) {
+    const g = groupOf(a, view.sort);
+    const first = g && g !== group;
+    group = g;
+    nodes.push(
+      h("button", { type: "button", className: "card", onclick: () => openDetail(a) },
+        g && h("span", { className: "tab" + (first ? " on" : ""), ariaHidden: "true" }, first ? g : ""),
+        coverEl(a.cover, a.artist, a.title),
+        h("span", { className: "c-title" }, a.title),
+        h("span", { className: "c-artist" }, a.artist),
+        h("span", { className: "c-meta" }, [kindLabel(a.kinds), a.year || null].filter(Boolean).join(" · "))));
+  }
+  if (!nodes.length) {
+    nodes.push(h("p", { className: "empty" },
+      items.length ? "Kein Album passt zu Suche und Filter."
+        : syncing ? "" : "Noch keine Alben. Scanne unten den ersten Barcode oder ein Cover."));
+  }
+  $("grid").style.setProperty("--tabw", view.sort === "year" ? "86px" : "38px");
+  $("grid").replaceChildren(...nodes);
+}
+
+function segment(el, onPick) {
+  el.addEventListener("click", (e) => {
+    const b = e.target.closest("button");
+    if (!b) return;
+    setSegment(el, b.dataset.v);
+    onPick(b.dataset.v);
+  });
+}
+function setSegment(el, v) {
+  for (const b of el.children) b.setAttribute("aria-pressed", String(b.dataset.v === v));
+}
+
+$("q").addEventListener("input", (e) => { view.q = e.target.value; render(); });
+$("genre").addEventListener("change", (e) => { view.genre = e.target.value; render(); });
+$("sort").addEventListener("change", (e) => { view.sort = e.target.value; cfg.set("sort", view.sort); render(); });
+segment($("kindSeg"), (v) => { view.kind = v; render(); });
+
+// ---------- Fenster (Details, Hinzufügen, Einstellungen) ----------
+
+let lastFocus = null;
+function openLayer(el, focusEl) {
+  lastFocus = document.activeElement;
+  $("library").inert = true;
+  el.hidden = false;
+  document.body.classList.add("locked");
+  focusEl?.focus({ preventScroll: true });
+}
+function closeLayer(el) {
+  el.hidden = true;
+  $("library").inert = false;
+  document.body.classList.remove("locked");
+  if (lastFocus?.isConnected) lastFocus.focus({ preventScroll: true });
+}
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("add").hidden) closeAdd();
+  else if (!$("detail").hidden) closeLayer($("detail"));
+  else if (!$("settings").hidden) closeSettings();
+});
+for (const id of ["detail", "settings"]) {
+  $(id).addEventListener("click", (e) => {
+    if (e.target === $(id)) id === "detail" ? closeLayer($(id)) : closeSettings();
+  });
+}
+
+// ---------- Album-Details ----------
+
+let detailFor = null;
+async function openDetail(a) {
+  detailFor = a;
+  const more = h("div", { className: "more" }, h("p", { className: "hint" }, "Infos werden geladen …"));
+  const del = h("button", { type: "button", className: "btn danger" }, "Aus Sammlung entfernen");
+  let armed = false;
+  del.addEventListener("click", async () => {
+    if (!armed) {
+      armed = true;
+      del.textContent = "Wirklich entfernen?";
+      setTimeout(() => { armed = false; if (!del.disabled) del.textContent = "Aus Sammlung entfernen"; }, 4000);
+      return;
+    }
+    del.disabled = true;
+    del.textContent = "Wird entfernt …";
+    try {
+      await discogs(`${collectionPath()}/${a.folder}/releases/${a.id}/instances/${a.instance}`, { method: "DELETE" });
+      changes++;
+      items = items.filter((x) => x.instance !== a.instance);
+      saveItems();
+      render();
+      if (detailFor === a) closeLayer($("detail"));
+      toast(`„${a.title}“ entfernt`);
+    } catch (e) {
+      del.disabled = false;
+      del.textContent = "Aus Sammlung entfernen";
+      toast(e.message);
+    }
+  });
+
+  $("detailBody").replaceChildren(
+    h("div", { className: "sheet-top" }, h("span", {}), h("button", { type: "button", className: "btn plain", onclick: () => closeLayer($("detail")) }, "Fertig")),
+    h("div", { className: "sleeve " + (a.kinds[0] || "") }, h("i", { className: "disc" }), coverEl(a.cover, a.artist, a.title)),
+    h("h2", {}, a.title),
+    h("p", { className: "d-artist" }, a.artist),
+    h("div", { className: "row links" },
+      h("a", { className: "btn primary", href: tidalUrl(a), target: "_blank", rel: "noopener" }, "In Tidal suchen"),
+      h("a", { className: "btn", href: discogsUrl(a.id), target: "_blank", rel: "noopener" }, "Auf Discogs ansehen")),
+    more,
+    h("div", { className: "row end" }, del));
+  openLayer($("detail"), $("detailBody"));
+  $("detail").scrollTop = $("detailBody").scrollTop = 0;
+
+  const key = "release:" + a.id;
+  let r = await kvGet(key);
+  const old = r;
+  if (!r || Date.now() - r.fetched > 30 * 864e5) {
+    try {
+      r = { ...(await discogs(`/releases/${a.id}?curr_abbr=EUR`)), fetched: Date.now() };
+      kvSet(key, r);
+    } catch (e) {
+      r = old;
+      if (!r) more.replaceChildren(facts(a, {}), h("p", { className: "hint" }, e.message));
+    }
+  }
+  if (r) more.replaceChildren(...details(a, r));
+}
+
+function facts(a, r) {
+  const rows = [
+    ["Jahr", r.released_formatted || a.year],
+    ["Format", a.format],
+    ["Label", (r.labels || []).map((l) => cleanName(l.name) + (l.catno ? ` (${l.catno})` : "")).join(", ") || a.label],
+    ["Land", r.country],
+    ["Genre", a.genres.join(", ")],
+    ["Bewertung", r.community?.rating?.count ? `${r.community.rating.average.toLocaleString("de")} von 5 (${r.community.rating.count} Stimmen)` : ""],
+    ["Angebote ab", r.lowest_price ? r.lowest_price.toLocaleString("de", { style: "currency", currency: "EUR" }) : ""],
+    ["Hinzugefügt", new Date(a.added).toLocaleDateString("de")],
+  ];
+  return h("dl", {}, rows.filter((x) => x[1]).map(([k, v]) => h("div", {}, h("dt", {}, k), h("dd", {}, String(v)))));
+}
+
+function details(a, r) {
+  const out = [facts(a, r)];
+  const tracks = (r.tracklist || []).flatMap((t) => [t, ...(t.sub_tracks || [])]);
+  if (tracks.length) {
+    out.push(h("h3", {}, "Titel"), h("ol", { className: "tracks" }, tracks.map((t) =>
+      t.type_ === "heading" ? h("li", { className: "t-head" }, t.title)
+        : h("li", {},
+          h("span", { className: "t-pos" }, t.position || ""),
+          h("span", {}, t.title, t.artists?.length ? h("small", {}, artistText(t.artists)) : null),
+          h("span", { className: "t-dur" }, t.duration || "")))));
+  }
+  if (r.extraartists?.length) {
+    out.push(h("details", {}, h("summary", {}, "Mitwirkende"),
+      h("dl", {}, r.extraartists.map((p) => h("div", {}, h("dt", {}, p.role), h("dd", {}, cleanName(p.anv || p.name)))))));
+  }
+  const notes = plainNotes(r.notes);
+  if (notes) out.push(h("details", {}, h("summary", {}, "Anmerkungen"), h("p", { className: "notes" }, notes)));
+  return out;
+}
+
+// ---------- Kamera ----------
+
+const video = $("video");
+let stream = null;
+let mode = ""; // barcode | cover | text
+let scanRun = 0; // erhöht sich bei jedem Start/Stopp; alte Schleifen beenden sich dann
+let zxing = null;
+
+function loadScanner() {
+  zxing ||= new Promise((ok, fail) => {
+    const s = h("script", { src: "vendor/zxing-reader-3.1.9.js", onload: () => ok(window.ZXingWASM), onerror: () => fail(new Error("Scanner konnte nicht geladen werden.")) });
+    document.head.append(s);
+  }).then(async (Z) => {
+    await Z.prepareZXingModule({
+      overrides: { locateFile: (p, prefix) => (p.endsWith(".wasm") ? new URL("vendor/zxing-reader-3.1.9.wasm", document.baseURI).href : prefix + p) },
+      fireImmediately: true,
+    });
+    return Z;
+  }).catch((e) => { zxing = null; throw e; });
+  return zxing;
+}
+
+async function startCamera() {
+  if (stream?.getVideoTracks()[0]?.readyState !== "live") {
+    stopCamera();
+    if (!navigator.mediaDevices?.getUserMedia) throw new Error("Kamera ist hier nicht verfügbar. Nutze „Foto wählen“.");
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      });
+    } catch (e) {
+      throw new Error(e.name === "NotAllowedError"
+        ? "Kein Zugriff auf die Kamera. Erlaube ihn in den iOS-Einstellungen oder nutze „Foto wählen“."
+        : "Kamera lässt sich nicht starten. Nutze „Foto wählen“.");
+    }
+    if ($("add").hidden) { stopCamera(); return; } // während der Abfrage geschlossen
+    video.srcObject = stream;
+  }
+  const track = stream.getVideoTracks()[0];
+  const caps = track.getCapabilities?.() || {};
+  // Neuere iPhones stellen ganz nah nicht scharf: mit 2-fach-Zoom reicht mehr Abstand.
+  if (caps.zoom?.max >= 2) track.applyConstraints({ advanced: [{ zoom: mode === "barcode" ? 2 : Math.max(1, caps.zoom.min) }] }).catch(() => {});
+  $("torch").hidden = !caps.torch;
+  await video.play().catch(() => {});
+}
+
+function stopCamera() {
+  stream?.getTracks().forEach((t) => t.stop());
+  stream = null;
+  video.srcObject = null;
+  torchOn = false;
+}
+
+let torchOn = false;
+$("torch").addEventListener("click", () => {
+  torchOn = !torchOn;
+  stream?.getVideoTracks()[0].applyConstraints({ advanced: [{ torch: torchOn }] }).catch(() => {});
+});
+
+const canvas = document.createElement("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
+/** Ausschnitt aus der Bildmitte holen; Seiten höchstens maxSide Pixel. */
+function grab(src, sw, sh, cropW, cropH, maxSide) {
+  const scale = Math.min(1, maxSide / Math.max(cropW, cropH));
+  canvas.width = Math.round(cropW * scale);
+  canvas.height = Math.round(cropH * scale);
+  ctx.drawImage(src, (sw - cropW) / 2, (sh - cropH) / 2, cropW, cropH, 0, 0, canvas.width, canvas.height);
+}
+
+async function readBarcode(Z, tryHarder) {
+  const found = await Z.readBarcodes(ctx.getImageData(0, 0, canvas.width, canvas.height),
+    { formats: ["EAN13", "EAN8", "UPCA", "UPCE"], maxNumberOfSymbols: 1, tryHarder });
+  return found.find((r) => r.isValid !== false && r.text)?.text || "";
+}
+
+async function scanLoop() {
+  const run = ++scanRun;
+  let last = "";
+  try {
+    const [Z] = await Promise.all([loadScanner(), startCamera()]);
+    if (run !== scanRun) return;
+    $("camMsg").textContent = "Barcode in den Rahmen halten, etwa 20 cm Abstand";
+    while (run === scanRun) {
+      const w = video.videoWidth, ht = video.videoHeight;
+      if (w && !document.hidden) {
+        const side = Math.min(w, ht);
+        grab(video, w, ht, w > ht ? Math.min(w, side * 1.3) : side, side * 0.7, 1280);
+        const code = await readBarcode(Z, true);
+        if (run !== scanRun) return;
+        if (code && code === last) { // zweimal gleich gelesen = sicher
+          searchBarcode(code);
+          return;
+        }
+        last = code || last;
+      }
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  } catch (e) {
+    if (run === scanRun) $("camMsg").textContent = e.message;
+  }
+}
+
+// Nach App-Wechsel beendet iOS die Kamera: beim Zurückkommen neu starten.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) {
+    if (!$("add").hidden) { scanRun++; stopCamera(); }
+  } else {
+    if (!$("add").hidden && !$("camView").hidden) showCamera();
+    else if (cfg.token && $("add").hidden) sync();
+  }
+});
+
+// ---------- Hinzufügen ----------
+
+const TITLES = { barcode: "Barcode scannen", cover: "Cover scannen", text: "Album suchen" };
+
+function openAdd(m) {
+  mode = m;
+  openLayer($("add"), $("addTitle"));
+  if (m === "text") {
+    $("addQ").value = "";
+    setFormat("");
+    showResults();
+    $("resMsg").textContent = "Künstler und Album eingeben, oder die Ziffern unter dem Barcode.";
+    $("addQ").focus();
+  } else showCamera();
+}
+
+function closeAdd() {
+  scanRun++;
+  searchRun++;
+  stopCamera();
+  closeLayer($("add"));
+}
+
+function showCamera() {
+  searchRun++;
+  $("addTitle").textContent = TITLES[mode];
+  $("addBack").hidden = true;
+  $("resView").hidden = true;
+  $("camView").hidden = false;
+  $("camView").classList.toggle("square", mode === "cover");
+  $("shutter").hidden = mode !== "cover";
+  $("shutter").disabled = false;
+  $("camMsg").textContent = "Kamera startet …";
+  if (mode === "barcode") { scanLoop(); return; }
+  const run = ++scanRun;
+  startCamera().then(
+    () => { if (run === scanRun) $("camMsg").textContent = cfg.gemini ? "Cover in den Rahmen halten und auslösen" : "Für die Cover-Erkennung fehlt der Gemini-Schlüssel (Einstellungen)."; },
+    (e) => { if (run === scanRun) $("camMsg").textContent = e.message; });
+}
+
+function showResults() {
+  scanRun++;
+  $("addTitle").textContent = mode === "text" ? TITLES.text : "Welche Ausgabe?";
+  $("addBack").hidden = mode === "text";
+  $("addBack").textContent = "Neu scannen";
+  $("camView").hidden = true;
+  $("resView").hidden = false;
+  $("resList").replaceChildren();
+}
+
+$("addBack").addEventListener("click", showCamera);
+$("addClose").addEventListener("click", closeAdd);
+document.querySelectorAll("[data-add]").forEach((b) => b.addEventListener("click", () => openAdd(b.dataset.add)));
+
+// --- Cover ---
+
+const coverBlob = () => new Promise((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+
+$("shutter").addEventListener("click", async () => {
+  if (!video.videoWidth) return;
+  const side = Math.min(video.videoWidth, video.videoHeight);
+  grab(video, video.videoWidth, video.videoHeight, side, side, 1024);
+  recognizeCover(await coverBlob());
+});
+
+$("photo").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  const img = new Image();
+  img.src = URL.createObjectURL(file);
+  try {
+    await img.decode();
+    const w = img.naturalWidth, ht = img.naturalHeight;
+    if (mode === "cover") {
+      grab(img, w, ht, w, ht, 1024);
+      await recognizeCover(await coverBlob());
+    } else {
+      $("camMsg").textContent = "Foto wird gelesen …";
+      const Z = await loadScanner();
+      grab(img, w, ht, w, ht, 2400);
+      const code = await readBarcode(Z, true);
+      if (code) searchBarcode(code);
+      else $("camMsg").textContent = "Kein Barcode im Foto gefunden.";
+    }
+  } catch (err) {
+    $("camMsg").textContent = err.message || "Foto konnte nicht gelesen werden.";
+  } finally {
+    URL.revokeObjectURL(img.src);
+  }
+});
+
+async function gemini(path, body) {
+  let res;
+  try {
+    res = await fetch(GEMINI + path, {
+      method: body ? "POST" : "GET",
+      headers: { "x-goog-api-key": cfg.gemini, ...(body && { "Content-Type": "application/json" }) },
+      body: body && JSON.stringify(body),
+    });
+  } catch { throw new Error("Google Gemini ist nicht erreichbar."); }
+  const data = await res.json().catch(() => ({}));
+  if (res.ok) return data;
+  const msg = data.error?.message || "";
+  const err = new Error(
+    /api key/i.test(msg) ? "Der Gemini-Schlüssel ist ungültig."
+      : res.status === 429 ? "Das Gemini-Kontingent ist gerade erschöpft. Später nochmal versuchen oder Album suchen."
+        : `Gemini meldet Fehler ${res.status}.`);
+  err.status = res.status;
+  throw err;
+}
+
+async function askGemini(body) {
+  const saved = localStorage.getItem("platten.geminiModel");
+  if (saved) {
+    try { return await gemini(`/${saved}:generateContent`, body); }
+    catch (e) { if (e.status !== 404) throw e; }
+  }
+  const models = pickFlashModels((await gemini("?pageSize=1000")).models);
+  let error = new Error("Kein passendes Gemini-Modell verfügbar.");
+  for (const m of models.slice(0, 4)) {
+    try {
+      const r = await gemini(`/${m}:generateContent`, body);
+      cfg.set("geminiModel", m);
+      return r;
+    } catch (e) {
+      error = e;
+      if (e.status !== 404) throw e;
+    }
+  }
+  throw error;
+}
+
+async function recognizeCover(blob) {
+  if (!cfg.gemini) { $("camMsg").textContent = "Bitte zuerst in den Einstellungen den Gemini-Schlüssel eintragen."; return; }
+  const run = ++scanRun;
+  $("shutter").disabled = true;
+  $("camMsg").textContent = "Cover wird erkannt …";
+  try {
+    const b64 = await new Promise((ok) => {
+      const r = new FileReader();
+      r.onload = () => ok(r.result.split(",")[1]);
+      r.readAsDataURL(blob);
+    });
+    const d = await askGemini({
+      contents: [{ parts: [
+        { text: 'Das Foto zeigt das Cover einer CD oder Schallplatte. Nenne Künstler und Albumtitel so, wie sie auf Discogs stehen. Antworte nur mit JSON: {"artist": "...", "title": "..."}. Wenn du das Album nicht erkennst, gib leere Werte zurück, rate nicht.' },
+        { inlineData: { mimeType: "image/jpeg", data: b64 } },
+      ] }],
+      generationConfig: { responseMimeType: "application/json" },
+    });
+    if (run !== scanRun) return;
+    const text = (d.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || "").join("");
+    let hit = {};
+    try { hit = JSON.parse(text); } catch { /* unten als „nicht erkannt“ behandelt */ }
+    if (Array.isArray(hit)) hit = hit[0] || {};
+    const artist = String(hit?.artist || "").trim(), title = String(hit?.title || "").trim();
+    if (!artist && !title) throw new Error("Cover nicht erkannt. Nochmal ohne Spiegelung versuchen oder Album suchen.");
+    $("addQ").value = `${artist} ${title}`.trim();
+    setFormat(localStorage.getItem("platten.coverFormat") || "");
+    showResults();
+    runSearch([{ artist, release_title: title }, { q: `${artist} ${title}`.trim() }]);
+  } catch (e) {
+    if (run === scanRun) $("camMsg").textContent = e.message;
+  } finally {
+    if (run === scanRun) $("shutter").disabled = false;
+  }
+}
+
+// --- Discogs-Suche ---
+
+let searchRun = 0;
+let fmt = "";
+let lastQueries = null;
+function setFormat(v) { fmt = v; setSegment($("fmtSeg"), v); }
+
+segment($("fmtSeg"), (v) => {
+  fmt = v;
+  if (mode === "cover") cfg.set("coverFormat", v);
+  if (lastQueries && $("addQ").value.trim()) runSearch(lastQueries);
+});
+
+function searchBarcode(code) {
+  navigator.vibrate?.(60);
+  $("addQ").value = code;
+  setFormat("");
+  showResults();
+  runSearch(barcodeVariants(code).map((barcode) => ({ barcode })));
+}
+
+$("searchForm").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const q = $("addQ").value.trim();
+  if (!q) return;
+  $("addQ").blur();
+  runSearch(isBarcode(q) ? barcodeVariants(q).map((barcode) => ({ barcode })) : [{ q }]);
+});
+
+/** Suchen der Reihe nach probieren, bis eine etwas findet. */
+async function runSearch(queries) {
+  lastQueries = queries;
+  const run = ++searchRun;
+  $("resList").replaceChildren();
+  $("resMsg").textContent = "Discogs wird durchsucht …";
+  try {
+    let results = [];
+    for (const q of queries) {
+      const params = new URLSearchParams({ type: "release", per_page: "50" });
+      for (const [k, v] of Object.entries(q)) if (v) params.set(k, v);
+      if (fmt) params.set("format", fmt);
+      results = (await discogs("/database/search?" + params)).results || [];
+      if (run !== searchRun) return;
+      if (results.length) break;
+    }
+    $("resMsg").textContent = results.length ? ""
+      : fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.`
+        : queries[0].barcode ? "Zu diesem Barcode gibt es nichts auf Discogs. Scanne das Cover oder suche nach Künstler und Album."
+          : "Nichts gefunden. Prüfe die Schreibweise.";
+    $("resList").replaceChildren(...rankResults(results).map(resultRow));
+  } catch (e) {
+    if (run === searchRun) $("resMsg").textContent = e.message;
+  }
+}
+
+function resultRow(r) {
+  const title = cleanName(r.title);
+  const own = items.some((a) => a.id === r.id);
+  const other = !own && r.master_id && items.some((a) => a.master === r.master_id);
+  const btn = h("button", { type: "button", className: own ? "btn" : "btn primary", ariaLabel: `${title} hinzufügen` }, own ? "Nochmal" : "Hinzufügen");
+  btn.addEventListener("click", () => addRelease(r.id, title, btn));
+  const [a, ...t] = title.split(" - ");
+  return h("li", {},
+    coverEl(/^https:/.test(r.thumb || "") && !/spacer\.gif/.test(r.thumb) ? r.thumb : "", a, t.join(" - ")),
+    h("div", { className: "r-text" },
+      h("b", {}, title),
+      h("span", {}, [kindLabel(kindsOf(r.format)), r.year, r.country].filter(Boolean).join(" · ")),
+      h("span", {}, [r.label?.[0], r.catno !== "none" && r.catno].filter(Boolean).join(" · ")),
+      own ? h("em", {}, "Schon in deiner Sammlung") : other ? h("em", {}, "Du hast eine andere Ausgabe") : null),
+    btn);
+}
+
+async function addRelease(id, title, btn) {
+  btn.disabled = true;
+  btn.textContent = "…";
+  const run = searchRun;
+  let entry;
+  try {
+    entry = await discogs(`${collectionPath()}/1/releases/${id}`, { method: "POST" });
+  } catch (e) {
+    btn.disabled = false;
+    btn.textContent = "Hinzufügen";
+    toast(e.message);
+    return;
+  }
+  changes++;
+  toast(`„${title}“ hinzugefügt`);
+  btn.textContent = "Drin";
+  // Gleich weiter zum nächsten Album, wenn gescannt wird.
+  if (run === searchRun && mode !== "text" && !$("add").hidden) showCamera();
+  try {
+    const r = { ...(await discogs(`/releases/${id}?curr_abbr=EUR`)), fetched: Date.now() };
+    kvSet("release:" + id, r);
+    if (!items.some((a) => a.instance === entry.instance_id)) items.push(toItem(r, { instance_id: entry.instance_id }));
+    saveItems();
+    render();
+  } catch {
+    sync();
+  }
+}
+
+// ---------- Einstellungen und Anmeldung ----------
+
+$("settingsBtn").addEventListener("click", () => {
+  $("geminiKey").value = cfg.gemini;
+  $("who").textContent = cfg.user;
+  openLayer($("settings"), $("settings").querySelector("h2"));
+});
+function closeSettings() {
+  cfg.set("gemini", $("geminiKey").value.trim());
+  closeLayer($("settings"));
+}
+$("settingsClose").addEventListener("click", closeSettings);
+$("reload").addEventListener("click", async () => {
+  closeSettings();
+  await sync();
+  if (!$("syncMsg").textContent) toast("Sammlung ist aktuell");
+});
+$("logout").addEventListener("click", async () => {
+  for (const k of ["token", "user", "gemini", "geminiModel"]) cfg.set(k, "");
+  items = [];
+  await kv("readwrite", (s) => s.clear());
+  closeLayer($("settings"));
+  start();
+});
+
+$("setupForm").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const token = $("setupToken").value.trim();
+  $("setupBtn").disabled = true;
+  $("setupError").textContent = "";
+  try {
+    const me = await discogs("/oauth/identity", { token });
+    cfg.set("token", token);
+    cfg.set("user", me.username);
+    $("setupToken").value = "";
+    navigator.storage?.persist?.();
+    start();
+  } catch (err) {
+    $("setupError").textContent = navigator.onLine ? "Das hat nicht geklappt. Prüfe, ob der Token vollständig kopiert ist." : err.message;
+  } finally {
+    $("setupBtn").disabled = false;
+  }
+});
+
+async function start() {
+  const ready = Boolean(cfg.token && cfg.user);
+  $("setup").hidden = ready;
+  $("library").hidden = !ready;
+  if (!ready) return;
+  $("sort").value = view.sort;
+  items = (await kvGet("items")) || [];
+  const s = sync();
+  render();
+  await s;
+}
+
+start();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => {});

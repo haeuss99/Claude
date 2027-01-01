@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>Plattenregal</title>
+<meta name="description" content="Meine CDs und LPs" />
+<meta name="referrer" content="no-referrer" />
+<meta name="theme-color" content="#e6eaee" media="(prefers-color-scheme: light)" />
+<meta name="theme-color" content="#11151a" media="(prefers-color-scheme: dark)" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-status-bar-style" content="default" />
+<meta name="apple-mobile-web-app-title" content="Plattenregal" />
+<link rel="manifest" href="manifest.json" />
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+<link rel="icon" href="icons/icon-192.png" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- Erster Start: Verbindung mit Discogs -->
+<main id="setup" class="setup" hidden>
+  <h1>Plattenregal</h1>
+  <p>Deine Sammlung wird in deinem Discogs-Konto gespeichert. So sehen iPhone und iPad immer denselben Stand.</p>
+  <ol>
+    <li>Bei <a href="https://www.discogs.com/settings/developers" target="_blank" rel="noopener">Discogs → Entwickler-Einstellungen</a> anmelden (Konto ist kostenlos).</li>
+    <li>„Generate new token“ antippen und den Token kopieren.</li>
+    <li>Hier einfügen. Das machst du einmal pro Gerät.</li>
+  </ol>
+  <form id="setupForm">
+    <label for="setupToken">Discogs-Token</label>
+    <input id="setupToken" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" required />
+    <p id="setupError" class="error" role="alert"></p>
+    <button class="btn primary" id="setupBtn">Verbinden</button>
+  </form>
+</main>
+
+<!-- Bibliothek -->
+<div id="library" hidden>
+  <header class="top">
+    <div class="title-row">
+      <h1>Plattenregal</h1>
+      <p id="counts" class="counts"></p>
+      <button type="button" id="settingsBtn" class="icon-btn" aria-label="Einstellungen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.5"/><circle cx="8" cy="17" r="2.5"/></svg>
+      </button>
+    </div>
+    <div class="filters">
+      <input id="q" type="search" placeholder="Künstler, Album, Label, Jahr" aria-label="Sammlung durchsuchen" autocomplete="off" />
+      <div class="seg" id="kindSeg" role="group" aria-label="Format">
+        <button type="button" data-v="" aria-pressed="true">Alle</button>
+        <button type="button" data-v="lp" aria-pressed="false">LP</button>
+        <button type="button" data-v="cd" aria-pressed="false">CD</button>
+      </div>
+      <select id="genre" aria-label="Genre"></select>
+      <select id="sort" aria-label="Sortierung">
+        <option value="artist">Künstler A–Z</option>
+        <option value="year">Jahr</option>
+        <option value="added">Zuletzt hinzugefügt</option>
+      </select>
+    </div>
+    <p id="syncMsg" class="sync" role="status"></p>
+  </header>
+  <main id="grid" class="grid"></main>
+  <nav class="addbar" aria-label="Album hinzufügen">
+    <button type="button" class="btn primary" data-add="barcode">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5v14M8 5v14M11 5v14M15 5v14M17 5v14M20 5v14"/></svg>Barcode</button>
+    <button type="button" class="btn primary" data-add="cover">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Cover</button>
+    <button type="button" class="btn" data-add="text">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6"/><path d="m16 16 4 4"/></svg>Suchen</button>
+  </nav>
+</div>
+
+<!-- Album-Details -->
+<section id="detail" class="sheet" role="dialog" aria-modal="true" aria-label="Album" hidden>
+  <div class="sheet-body" id="detailBody" tabindex="-1"></div>
+</section>
+
+<!-- Hinzufügen -->
+<section id="add" class="add" role="dialog" aria-modal="true" aria-label="Album hinzufügen" hidden>
+  <header class="add-top">
+    <button type="button" class="btn plain" id="addBack" hidden>Zurück</button>
+    <h2 id="addTitle" tabindex="-1"></h2>
+    <button type="button" class="btn plain" id="addClose">Fertig</button>
+  </header>
+  <div id="camView" class="cam" hidden>
+    <div class="stage">
+      <video id="video" playsinline muted autoplay></video>
+      <div id="frame" class="frame"></div>
+    </div>
+    <p id="camMsg" class="cam-msg" role="status"></p>
+    <div class="cam-actions">
+      <button type="button" class="shutter" id="shutter" aria-label="Cover aufnehmen"></button>
+      <label class="btn" id="photoLabel">Foto wählen<input type="file" id="photo" accept="image/*" /></label>
+      <button type="button" class="btn" id="torch" hidden>Licht</button>
+    </div>
+  </div>
+  <div id="resView" class="results" hidden>
+    <form id="searchForm" class="search-form">
+      <input id="addQ" type="search" aria-label="Discogs durchsuchen" placeholder="Künstler und Album oder Barcode" autocomplete="off" />
+      <button class="btn primary">Suchen</button>
+    </form>
+    <div class="seg" id="fmtSeg" role="group" aria-label="Format">
+      <button type="button" data-v="" aria-pressed="true">Alle</button>
+      <button type="button" data-v="Vinyl" aria-pressed="false">LP</button>
+      <button type="button" data-v="CD" aria-pressed="false">CD</button>
+    </div>
+    <p id="resMsg" class="res-msg" role="status"></p>
+    <ul id="resList"></ul>
+  </div>
+</section>
+
+<!-- Einstellungen -->
+<section id="settings" class="sheet" role="dialog" aria-modal="true" aria-label="Einstellungen" hidden>
+  <div class="sheet-body">
+    <div class="sheet-top"><h2 tabindex="-1">Einstellungen</h2><button type="button" class="btn plain" id="settingsClose">Fertig</button></div>
+    <h3>Cover-Erkennung</h3>
+    <p>Zum Erkennen wird das Foto an Google Gemini geschickt. Dafür brauchst du einen API-Schlüssel von <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com</a>. Barcode und Suche funktionieren auch ohne.</p>
+    <label for="geminiKey">Gemini-Schlüssel</label>
+    <input id="geminiKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" />
+    <h3>Discogs</h3>
+    <p>Angemeldet als <strong id="who"></strong>. Ob andere deine Sammlung sehen können, stellst du in den <a href="https://www.discogs.com/settings/privacy" target="_blank" rel="noopener">Discogs-Privatsphäre-Einstellungen</a> ein.</p>
+    <div class="row">
+      <button type="button" class="btn" id="reload">Sammlung neu laden</button>
+      <button type="button" class="btn danger" id="logout">Auf diesem Gerät abmelden</button>
+    </div>
+  </div>
+</section>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script src="app.js" type="module"></script>
+</body>
+</html>

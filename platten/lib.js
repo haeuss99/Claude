@@ -1,0 +1,119 @@
+// Reine Hilfsfunktionen ohne Oberfläche (getestet in test/lib.test.mjs).
+
+/** "Queen (2)" -> "Queen": Discogs nummeriert gleichnamige Künstler durch. */
+export const cleanName = (s) => String(s || "").replace(/\s\(\d+\)(?=$|\s|,)/g, "").trim();
+
+export function artistText(artists) {
+  return (artists || [])
+    .map((a, i, all) => {
+      const name = cleanName(a.anv || a.name);
+      if (i === all.length - 1) return name;
+      const join = (a.join || ",").trim();
+      return name + (join === "," ? ", " : ` ${join} `);
+    })
+    .join("");
+}
+
+export const fold = (s) => String(s || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").toLowerCase();
+
+export const sortName = (s) => fold(s).replace(/^(the|die|der|das)\s+/, "").replace(/^[^a-z0-9]+/, "");
+
+export function kindsOf(formats) {
+  const names = (formats || []).map((f) => (typeof f === "string" ? f : f.name) || "");
+  const kinds = [];
+  if (names.some((n) => /vinyl|shellac|acetate|flexi|lathe/i.test(n))) kinds.push("lp");
+  if (names.some((n) => /^(cd|cdr|sacd|cdv|hybrid)\b/i.test(n))) kinds.push("cd");
+  return kinds;
+}
+
+export const kindLabel = (kinds) => kinds.map((k) => k.toUpperCase()).join(" + ") || "Andere";
+
+export function formatText(formats) {
+  return (formats || [])
+    .map((f) => [(Number(f.qty) > 1 ? f.qty + " × " : "") + f.name, ...(f.descriptions || []), f.text].filter(Boolean).join(", "))
+    .join(" + ");
+}
+
+const validImage = (u) => (/^https:\/\//.test(u || "") && !/spacer\.gif/.test(u) ? u : "");
+
+/** Eintrag aus der Discogs-Sammlung oder aus /releases/{id} in unser kleines Format bringen. */
+export function toItem(info, entry = {}) {
+  const img = (info.images || []).find((i) => i.type === "primary") || (info.images || [])[0] || {};
+  return {
+    id: info.id,
+    instance: entry.instance_id,
+    folder: entry.folder_id ?? 1,
+    added: entry.date_added || new Date().toISOString(),
+    master: info.master_id || 0,
+    artist: artistText(info.artists) || "Unbekannt",
+    title: info.title || "Ohne Titel",
+    year: info.year || 0,
+    cover: validImage(info.cover_image) || validImage(img.uri) || validImage(info.thumb),
+    kinds: kindsOf(info.formats),
+    format: formatText(info.formats),
+    label: [...new Set((info.labels || []).map((l) => cleanName(l.name)))].join(", "),
+    genres: [...new Set([...(info.genres || []), ...(info.styles || [])])],
+  };
+}
+
+export function filterItems(items, { q = "", kind = "", genre = "", sort = "artist" }) {
+  const words = fold(q).split(/\s+/).filter(Boolean);
+  const out = items.filter((a) => {
+    if (kind && !a.kinds.includes(kind)) return false;
+    if (genre && !a.genres.includes(genre)) return false;
+    if (!words.length) return true;
+    const hay = fold([a.artist, a.title, a.label, a.year || "", a.format, ...a.genres].join(" "));
+    return words.every((w) => hay.includes(w));
+  });
+  const byArtist = (a, b) =>
+    sortName(a.artist).localeCompare(sortName(b.artist), "de") || (a.year || 9999) - (b.year || 9999) || a.title.localeCompare(b.title, "de");
+  if (sort === "year") return out.sort((a, b) => (a.year || 9999) - (b.year || 9999) || byArtist(a, b));
+  if (sort === "added") return out.sort((a, b) => Date.parse(b.added) - Date.parse(a.added));
+  return out.sort(byArtist);
+}
+
+/** Überschrift der Trennkarte, unter der ein Album steht. */
+export function groupOf(a, sort) {
+  if (sort === "added") return "";
+  if (sort === "year") return a.year ? Math.floor(a.year / 10) * 10 + "er" : "Ohne Jahr";
+  const c = sortName(a.artist)[0] || "#";
+  return /[a-z]/.test(c) ? c.toUpperCase() : "#";
+}
+
+/** UPC (12-stellig) und EAN (13-stellig, führende 0) sind derselbe Code. */
+export function barcodeVariants(code) {
+  const d = String(code).replace(/\D/g, "");
+  if (d.length === 13 && d[0] === "0") return [d.slice(1), d];
+  if (d.length === 12) return [d, "0" + d];
+  return [d];
+}
+
+export const isBarcode = (s) => /^[\d\s-]+$/.test(s) && s.replace(/\D/g, "").length >= 8;
+
+/** Pressungen aus Deutschland und Europa zuerst, sonst Reihenfolge von Discogs. */
+export function rankResults(results) {
+  const score = (r) => (/germany/i.test(r.country) ? 0 : /europe/i.test(r.country) ? 1 : 2);
+  return results.map((r, i) => [score(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
+}
+
+export const tidalUrl = (a) =>
+  "https://tidal.com/search?q=" + encodeURIComponent((/^various$/i.test(a.artist) ? "" : a.artist + " ") + a.title);
+export const discogsUrl = (id) => "https://www.discogs.com/release/" + Number(id);
+
+/** Discogs-Textauszeichnung wie [a=Name], [url=…]Text[/url], [b] entfernen. */
+export const plainNotes = (s) =>
+  String(s || "")
+    .replace(/\[(?:a|l|m|r)=([^\]]+)\]/gi, "$1")
+    .replace(/\[(?:a|l|m|r)\d+\]/gi, "")
+    .replace(/\[\/?(?:url|b|i|u)(?:=[^\]]*)?\]/gi, "")
+    .trim();
+
+/** Neueste stabile Flash-Modelle zuerst; so bleibt die App benutzbar, wenn Google alte abschaltet. */
+export function pickFlashModels(models) {
+  return (models || [])
+    .filter((m) => (m.supportedGenerationMethods || []).includes("generateContent"))
+    .map((m) => /^models\/(gemini-(\d+(?:\.\d+)?)-flash(-lite)?)$/.exec(m.name || ""))
+    .filter(Boolean)
+    .sort((a, b) => !!a[3] - !!b[3] || parseFloat(b[2]) - parseFloat(a[2]))
+    .map((m) => m[1]);
+}
