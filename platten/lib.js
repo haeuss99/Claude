@@ -188,7 +188,7 @@ export function webHints(web) {
     ...pages.slice(0, 12).map((p) => plain(p.pageTitle)),
     ...(web?.webEntities || []).slice(0, 8).map((e) => plain(e.description)),
   ].filter(Boolean);
-  return { discogs, hints: [...new Set(hints)] };
+  return { discogs, hints: [...new Set(hints)], guess: plain(web?.bestGuessLabels?.[0]?.label) };
 }
 
 /** Antwort der KI in eine saubere Form bringen, auch wenn sie in ```json … ``` steckt. */
@@ -213,6 +213,18 @@ export function uniqueAlbums(list) {
     return true;
   });
 }
+
+/** Was die Bildersuche am häufigsten bestätigt, kommt nach vorn; sonst bleibt die Reihenfolge. */
+export function rankAlbums(albums, hints) {
+  const pages = hints.map((x) => ` ${words(x)} `);
+  const has = (page, s) => words(s) && page.includes(` ${words(s)} `);
+  const score = (a) => pages.filter((p) => has(p, baseTitle(a.title)) && (!a.artist || has(p, sortName(a.artist)))).length;
+  return albums.map((a, i) => [score(a), i, a]).sort((x, y) => y[0] - x[0] || x[1] - y[1]).map(([n, , a]) => ({ ...a, score: n }));
+}
+
+/** Googles Kurzbeschreibung ("neu 75 vinyl lp") als Suchtext für Discogs. */
+export const guessQuery = (label) =>
+  words(label).split(" ").filter((w) => !/^(album|albums|cover|covers|vinyl|lp|cd|record|schallplatte|musik|music)$/.test(w)).join(" ");
 
 /** Discogs-Suchen für einen Albumvorschlag, von streng nach locker. */
 export const albumQueries = ({ artist, title }) =>

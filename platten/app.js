@@ -1,11 +1,11 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
   isBarcode, rankResults, autoPick, euro, searchWords, searchHit, trackTitles, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
-  tidalAlbumUrl, tidalAppUrl, isMac, colsFor, maxCols, webHints, readCoverAnswer, uniqueAlbums, albumQueries,
+  tidalAlbumUrl, tidalAppUrl, isMac, colsFor, maxCols, webHints, readCoverAnswer, uniqueAlbums, rankAlbums, guessQuery, albumQueries,
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.9 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.10 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -875,7 +875,7 @@ async function recognizeCover(blob) {
     });
     const b64 = photo.split(",")[1];
     const problems = [];
-    let web = { discogs: [], hints: [] };
+    let web = { discogs: [], hints: [], guess: "" };
     let read = { text: [], catno: "", albums: [] };
     if (cfg.vision) {
       say("Cover wird im Internet gesucht …");
@@ -889,21 +889,26 @@ async function recognizeCover(blob) {
     }
     const pages = await Promise.all(web.discogs.slice(0, 2).map(albumOf));
     if (run !== scanRun) return;
-    const albums = uniqueAlbums([...read.albums, ...pages]).slice(0, 5);
-    if (!albums.length && web.hints.length) albums.push({ artist: "", title: web.hints[0] });
-    if (!albums.length && !read.text.length && !read.catno) {
+    const albums = rankAlbums(uniqueAlbums([...read.albums, ...pages]), web.hints).slice(0, 5);
+    const guess = guessQuery(web.guess);
+    if (!albums.length && !guess && !read.text.length && !read.catno) {
       throw new Error(problems.join(" ") || "Auf dem Foto war nichts zu erkennen. Nochmal ohne Spiegelung versuchen oder Album suchen.");
     }
     setFormat(localStorage.getItem("platten.coverFormat") || "");
     showResults();
     const searches = albums.map((a) => ({ label: [a.artist, a.title].filter(Boolean).join(" – "), queries: albumQueries(a) }));
+    if (guess) {
+      // Bestätigt die Bildersuche keinen Vorschlag, zählt Googles eigene Vermutung zuerst.
+      searches.splice(albums[0]?.score ? 1 : 0, 0, { label: "Google: " + guess, queries: [{ q: guess }] });
+    }
     if (read.catno) searches.push({ label: "Nr. " + read.catno, queries: [{ catno: read.catno }] });
     if (!searches.length) searches.push({ label: read.text.slice(0, 2).join(" "), queries: read.text.slice(0, 3).map((q) => ({ q })) });
     $("coverInfo").hidden = false;
     $("coverPhoto").src = photo;
     $("coverText").textContent = [
       read.text.length ? "Gelesen: " + read.text.join(" · ").slice(0, 140) : "",
-      web.hints.length ? "Im Internet gefunden." : "",
+      cfg.vision ? (web.hints.length ? "Bildersuche: gefunden." : problems.length ? "" : "Bildersuche: kein Treffer.")
+        : "Bildersuche: nicht eingerichtet (Einstellungen).",
       ...problems,
     ].filter(Boolean).join(" ");
     await tryCoverSearches(searches);
@@ -918,7 +923,7 @@ async function recognizeCover(blob) {
 async function tryCoverSearches(searches) {
   const pick = (s, btn) => {
     for (const b of $("coverPicks").children) b.setAttribute("aria-pressed", String(b === btn));
-    $("addQ").value = s.label.replace(/^Nr\. /, "").replace(" – ", " ");
+    $("addQ").value = s.label.replace(/^(Nr\.|Google:) /, "").replace(" – ", " ");
     return runSearch(s.queries);
   };
   const buttons = searches.map((s) => {

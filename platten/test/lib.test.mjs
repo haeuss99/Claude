@@ -93,7 +93,14 @@ test("Bildersuche auswerten", () => {
       { url: "https://www.discogs.com/Neu-Neu/master/45?x=1" }, { url: "https://discogs.com/artist/9" }, { url: "https://www.discogs.com/release/123" }] });
   assert.deepEqual(r.discogs, [{ type: "release", id: "123" }, { type: "master", id: "45" }]);
   assert.deepEqual(r.hints, ["neu lp", "Neu! - Neu!", "Neu!"]);
-  assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [] });
+  assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [], guess: "" });
+});
+test("Bildersuche schlägt falschen Vorschlag", () => {
+  const list = [{ artist: "Queen", title: "Jazz" }, { artist: "Der Plan", title: "Geri Reig" }];
+  const hints = ["der plan geri reig", "Der Plan - Geri Reig (Vinyl)", "Jazz Musik"];
+  assert.deepEqual(L.rankAlbums(list, hints).map((a) => [a.title, a.score]), [["Geri Reig", 2], ["Jazz", 0]]);
+  assert.equal(L.rankAlbums(list, [])[0].title, "Jazz");
+  assert.equal(L.guessQuery("Neu! 75 Vinyl LP album cover"), "neu 75");
 });
 test("Cover-Antwort lesen", () => {
   const r = L.readCoverAnswer('```json\n{"text":["NEU!",5],"catno":"","albums":[{"artist":"Neu!","title":"Neu! 75"},{"artist":"NEU","title":"neu 75"},{"artist":"","title":""}]}\n```');
