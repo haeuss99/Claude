@@ -1,11 +1,11 @@
 import {
   toItem, filterItems, groupOf, kindsOf, kindLabel, cleanName, artistText, formatText, barcodeVariants,
   isBarcode, rankResults, autoPick, euro, searchWords, searchHit, trackTitles, tidalUrl, discogsUrl, plainNotes, pickFlashModels,
-  tidalAlbumUrl, tidalAppUrl, isMac, colsFor, maxCols, webHints, readCoverAnswer, uniqueAlbums, rankAlbums, guessQuery, albumQueries,
+  tidalAlbumUrl, tidalAppUrl, isMac, colsFor, maxCols, webHints, readCoverAnswer, uniqueAlbums, rankAlbums, preferFormat, guessQuery, albumQueries,
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.12 vom 2.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.13 vom 2.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -679,7 +679,7 @@ function openAdd(m) {
   openLayer($("add"), $("addTitle"));
   if (m === "text") {
     $("addQ").value = "";
-    setFormat("");
+    setFormat(savedFormat());
     showResults();
     $("resMsg").textContent = "Künstler und Album eingeben, oder die Ziffern unter dem Barcode.";
     $("addQ").focus();
@@ -697,7 +697,7 @@ function closeAdd() {
 
 function showCamera() {
   searchRun++;
-  $("addTitle").textContent = TITLES[mode];
+  $("addTitle").textContent = TITLES[mode] + (savedFormat() ? ` (${formatName(savedFormat())})` : "");
   $("resView").hidden = true;
   $("camView").hidden = false;
   $("camView").classList.toggle("square", mode === "cover");
@@ -926,7 +926,7 @@ async function recognizeCover(blob) {
     if (run !== scanRun) return;
     const guess = web.pages ? guessQuery(web.guess) : ""; // ohne Fundstelle nur Motive wie „saguaro cactus“
     const nothing = !albums.length && !guess && !read.text.length && !read.catno;
-    setFormat(localStorage.getItem("platten.coverFormat") || "");
+    setFormat(savedFormat());
     showResults();
     const searches = albums.map((a) => ({ label: [a.artist, a.title].filter(Boolean).join(" – "), queries: albumQueries(a) }));
     if (read.catno) searches.push({ label: "Nr. " + read.catno, queries: [{ catno: read.catno }] });
@@ -998,7 +998,7 @@ async function tryCoverSearches(searches) {
     if (found) return true;
   }
   if (searches.length > 1) {
-    $("resMsg").textContent = fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.` : "Discogs findet zu keinem Vorschlag etwas. Passe den Text oben an.";
+    $("resMsg").textContent = fmt ? `Nichts als ${formatName(fmt)} gefunden. Probiere „Alle“.` : "Discogs findet zu keinem Vorschlag etwas. Passe den Text oben an.";
   }
   return true;
 }
@@ -1009,18 +1009,20 @@ let searchRun = 0;
 let fmt = "";
 let lastQueries = null;
 let onlyMaster = 0; // beim Tauschen nur Ausgaben desselben Albums zeigen
+const savedFormat = () => localStorage.getItem("platten.coverFormat") || "";
+const formatName = (v) => (v === "CD" ? "CD" : "LP");
 function setFormat(v) { fmt = v; setSegment($("fmtSeg"), v); }
 
 segment($("fmtSeg"), (v) => {
   fmt = v;
-  if (mode === "cover") cfg.set("coverFormat", v);
+  if (mode !== "swap") cfg.set("coverFormat", v); // gilt auch für die nächsten Scans
   if (lastQueries && $("addQ").value.trim()) runSearch(lastQueries);
 });
 
 function searchBarcode(code) {
   navigator.vibrate?.(60);
   $("addQ").value = code;
-  setFormat("");
+  setFormat(savedFormat());
   showResults();
   runSearch(barcodeVariants(code).map((barcode) => ({ barcode })));
 }
@@ -1041,7 +1043,10 @@ async function runSearch(queries) {
   showResultList([], true);
   $("resMsg").textContent = "Discogs wird durchsucht …";
   try {
-    let results = await findReleases(queries, fmt);
+    // Ein Barcode ist eindeutig genug: alles laden und das gewählte Format nur bevorzugen.
+    const code = Boolean(queries[0].barcode);
+    let results = await findReleases(queries, code ? "" : fmt);
+    if (code) results = preferFormat(results, fmt, (r) => mode !== "swap" && isOwn(r));
     const same = onlyMaster ? results.filter((r) => r.master_id === onlyMaster) : [];
     if (same.length) results = same;
     if (run === searchRun) showFound(results, queries);
@@ -1065,8 +1070,9 @@ async function findReleases(queries, format) {
 }
 
 function showFound(results, queries) {
-  $("resMsg").textContent = results.length ? ""
-    : fmt ? `Nichts als ${fmt === "CD" ? "CD" : "LP"} gefunden. Probiere „Alle“.`
+  const other = fmt && results.length && !results.some((r) => (r.format || []).includes(fmt));
+  $("resMsg").textContent = results.length ? (other && queries[0].barcode ? `Nicht als ${formatName(fmt)} auf Discogs. Hier sind die anderen Ausgaben.` : "")
+    : fmt && !queries[0].barcode ? `Nichts als ${formatName(fmt)} gefunden. Probiere „Alle“.`
       : queries[0].barcode ? "Zu diesem Barcode gibt es nichts auf Discogs. Scanne das Cover oder suche nach Künstler und Album."
         : "Nichts gefunden. Prüfe die Schreibweise.";
   showResultList(results);
@@ -1270,7 +1276,7 @@ function showLater() {
   laterAt %= later.length;
   const e = later[laterAt];
   $("addQ").value = e.code;
-  setFormat("");
+  setFormat(savedFormat());
   onlyMaster = 0;
   showResults();
   $("addTitle").textContent = `Später klären, ${laterAt + 1} von ${later.length}`;
@@ -1364,7 +1370,8 @@ async function seriesAdd(code, run) {
       beep(440);
       return;
     }
-    const pick = autoPick(found, localStorage.getItem("platten.seriesFirst") === "1");
+    const fitting = preferFormat(found, savedFormat());
+    const pick = autoPick(fitting, localStorage.getItem("platten.seriesFirst") === "1");
     if (!pick) {
       beep(440, 330);
       const known = later.some((e) => e.code === code);
@@ -1375,7 +1382,7 @@ async function seriesAdd(code, run) {
       setLast(`${known ? "Steht schon auf der Liste" : "Für später gemerkt"}: ${found.length ? cleanName(found[0].title) : code}`);
       return;
     }
-    const more = found.length > 1 ? ` (erste von ${found.length} Ausgaben)` : "";
+    const more = fitting.length > 1 ? ` (erste von ${fitting.length} Ausgaben)` : "";
     const instance = await collect(pick.id, cleanName(pick.title), more);
     beep(880, 1320);
     loadAdded(pick.id, instance);

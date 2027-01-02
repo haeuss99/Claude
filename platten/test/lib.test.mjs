@@ -114,6 +114,13 @@ test("Discogs-Bild schlägt Discogs-Seite", () => {
   const ranked = L.rankAlbums([{ artist: "Hot Snakes", title: "Peel Sessions", sure: false }, { artist: "RFTC", title: "Fire", sure: true }], r.hints);
   assert.deepEqual(ranked.map((a) => [a.artist, a.score]), [["RFTC", 100], ["Hot Snakes", 0]]);
 });
+test("Format bevorzugen", () => {
+  const cd = { id: 1, format: ["CD", "Album"] }, lp = { id: 2, format: ["Vinyl", "LP"] }, sacd = { id: 3, format: ["SACD"] };
+  assert.deepEqual(L.preferFormat([lp, cd, sacd], "CD"), [cd]);
+  assert.deepEqual(L.preferFormat([lp, cd, sacd], "CD", (r) => r.id === 3), [cd, sacd]);
+  assert.deepEqual(L.preferFormat([lp, sacd], "CD"), [lp, sacd]);
+  assert.deepEqual(L.preferFormat([lp, cd], ""), [lp, cd]);
+});
 test("Cover-Ausschnitt", () => {
   const b = L.coverBox([168, 61, 852, 967]);
   assert.ok(Math.abs(b.w - 0.906) < 1e-9 && Math.abs(b.h - 0.684) < 1e-9);

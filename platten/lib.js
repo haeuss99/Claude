@@ -130,6 +130,12 @@ export function rankResults(results) {
   return results.map((r, i) => [score(r), i, r]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map((x) => x[2]);
 }
 
+/** Treffer im gewünschten Format; gibt es keine, lieber alle. keep: bleibt immer dabei (schon vorhandene). */
+export function preferFormat(results, format, keep = () => false) {
+  const fits = (r) => !format || (r.format || []).includes(format);
+  return results.some(fits) ? results.filter((r) => fits(r) || keep(r)) : results;
+}
+
 /**
  * Welcher Treffer darf ohne Nachfrage in die Sammlung? Nur ein einziger,
  * oder mit anyPressing der erste, wenn alle zum selben Album (master_id) gehören.
