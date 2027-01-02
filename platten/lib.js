@@ -174,18 +174,40 @@ export const plainNotes = (s) =>
     .replace(/\[\/?(?:url|b|i|u)(?:=[^\]]*)?\]/gi, "")
     .trim();
 
-/** Brauchbares aus der Google-Bildersuche: Discogs-Seiten und Titel der Fundstellen. */
+/**
+ * Zu welcher Ausgabe gehört ein Discogs-Bild? Der Dateiname enthält die Nummer ("R-12345-…"),
+ * bei neuen Adressen base64-kodiert und mit "/" in Stücke geteilt. "" = keine Ausgabe (z. B. Künstlerfoto).
+ */
+export function releaseOfImage(url) {
+  let u = String(url || "");
+  if (!/^https?:\/\/[^/]*discogs\.com\//.test(u)) return "";
+  const at = u.indexOf("/czM6");
+  if (at >= 0) {
+    try { u = atob(u.slice(at).replace(/\.\w+(\?.*)?$/, "").replace(/\//g, "").replace(/-/g, "+").replace(/_/g, "/")); } catch { return ""; }
+  }
+  return /(?:^|\/)R-(\d+)-/.exec(u)?.[1] || "";
+}
+
+/**
+ * Brauchbares aus der Google-Bildersuche. Auf einer Discogs-Seite kann das Cover auch nur als
+ * Empfehlung für ein anderes Album stehen; sicher ist deshalb das gefundene Bild, nicht die Seite.
+ */
 export function webHints(web) {
   const pages = web?.pagesWithMatchingImages || [];
-  const discogs = [];
-  for (const p of pages) {
-    const m = /discogs\.com\/(?:[^?#]*\/)?(release|master)\/(?:view\/)?(\d+)/.exec(p.url || "");
-    if (m && !discogs.some((d) => d.id === m[2])) discogs.push({ type: m[1], id: m[2] });
+  const images = [web, ...pages].flatMap((x) => [...(x?.fullMatchingImages || []), ...(x?.partialMatchingImages || [])]);
+  const count = new Map();
+  for (const id of images.map((x) => releaseOfImage(x.url)).filter(Boolean)) count.set(id, (count.get(id) || 0) + 1);
+  const discogs = [...count].sort((a, b) => b[1] - a[1]).map(([id]) => ({ type: "release", id, sure: true }));
+  if (!discogs.length) {
+    for (const p of pages) {
+      const m = /discogs\.com\/(?:[^?#]*\/)?(release|master)\/(?:view\/)?(\d+)/.exec(p.url || "");
+      if (m && !discogs.some((d) => d.id === m[2])) discogs.push({ type: m[1], id: m[2], sure: false });
+    }
   }
   const plain = (s) => String(s || "").replace(/<[^>]*>/g, "").trim();
   const hints = [
     ...(web?.bestGuessLabels || []).map((l) => plain(l.label)),
-    ...pages.slice(0, 12).map((p) => plain(p.pageTitle)),
+    ...pages.slice(0, 20).map((p) => plain(p.pageTitle)),
     ...(web?.webEntities || []).slice(0, 8).map((e) => plain(e.description)),
   ].filter(Boolean);
   return { discogs, hints: [...new Set(hints)], guess: plain(web?.bestGuessLabels?.[0]?.label), pages: pages.length };
@@ -228,7 +250,11 @@ export function uniqueAlbums(list) {
 export function rankAlbums(albums, hints) {
   const pages = hints.map((x) => ` ${words(x)} `);
   const has = (page, s) => words(s) && page.includes(` ${words(s)} `);
-  const score = (a) => pages.filter((p) => has(p, baseTitle(a.title)) && (!a.artist || has(p, sortName(a.artist)))).length;
+  const score = (a) => {
+    const n = pages.filter((p) => has(p, baseTitle(a.title)) && (!a.artist || has(p, sortName(a.artist)))).length;
+    // Eine bloße Discogs-Seite nennt sich immer selbst; das zählt nicht als Bestätigung.
+    return a.sure ? 100 + n : a.sure === false ? Math.max(0, n - 1) : n;
+  };
   return albums.map((a, i) => [score(a), i, a]).sort((x, y) => y[0] - x[0] || x[1] - y[1]).map(([n, , a]) => ({ ...a, score: n }));
 }
 

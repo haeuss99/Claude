@@ -5,7 +5,7 @@ import {
 } from "./lib.js";
 import { login as tidalLogin, findAlbum } from "./tidal.js";
 
-const VERSION = "1.11 vom 1.1.2027"; // bei jeder Veröffentlichung erhöhen
+const VERSION = "1.12 vom 2.1.2027"; // bei jeder Veröffentlichung erhöhen
 
 const $ = (id) => document.getElementById(id);
 const DISCOGS = "https://api.discogs.com";
@@ -765,13 +765,15 @@ $("photo").addEventListener("change", async (e) => {
 });
 
 async function gemini(path, body) {
+  const call = () => fetch(GEMINI + path, {
+    method: body ? "POST" : "GET",
+    headers: { "x-goog-api-key": cfg.gemini, ...(body && { "Content-Type": "application/json" }) },
+    body: body && JSON.stringify(body),
+  });
   let res;
   try {
-    res = await fetch(GEMINI + path, {
-      method: body ? "POST" : "GET",
-      headers: { "x-goog-api-key": cfg.gemini, ...(body && { "Content-Type": "application/json" }) },
-      body: body && JSON.stringify(body),
-    });
+    // Im Mobilfunk bricht eine Verbindung gern mal ab: einmal wiederholen.
+    res = await call().catch(() => new Promise((ok) => setTimeout(ok, 1000)).then(call));
   } catch { throw new Error("Google Gemini ist nicht erreichbar."); }
   const data = await res.json().catch(() => ({}));
   if (res.ok) return data;
@@ -870,10 +872,10 @@ async function cropPhoto(photo, box) {
 }
 
 /** Künstler und Titel zu einer gefundenen Discogs-Seite. */
-async function albumOf({ type, id }) {
+async function albumOf({ type, id, sure }) {
   try {
     const d = await discogs(`/${type}s/${id}`);
-    return { artist: artistText(d.artists), title: d.title || "" };
+    return { artist: artistText(d.artists), title: d.title || "", sure };
   } catch { return { artist: "", title: "" }; }
 }
 
@@ -912,7 +914,9 @@ async function recognizeCover(blob) {
       if (run !== scanRun) return;
     }
     const pages = await Promise.all(web.discogs.slice(0, 2).map(albumOf));
-    const rank = (extra = []) => rankAlbums(uniqueAlbums([...read.albums, ...pages, ...extra]), web.hints).slice(0, 5);
+    const rank = (extra = []) => rankAlbums(uniqueAlbums([
+      // Ohne Text auf dem Cover sind Geminis erste Vorschläge nur geraten: Fundstellen gehen vor.
+      ...pages.filter((p) => p.sure), ...(read.text.length ? read.albums : []), ...pages, ...extra, ...read.albums]), web.hints).slice(0, 5);
     let albums = rank();
     if (cfg.gemini && web.pages && !albums[0]?.score) {
       // Die Fundstellen bestätigen keinen Vorschlag: Künstler und Titel aus ihnen herauslesen lassen.
@@ -921,17 +925,16 @@ async function recognizeCover(blob) {
     }
     if (run !== scanRun) return;
     const guess = web.pages ? guessQuery(web.guess) : ""; // ohne Fundstelle nur Motive wie „saguaro cactus“
-    if (!albums.length && !guess && !read.text.length && !read.catno) {
-      throw new Error(problems.join(" ") || "Cover nicht gefunden, und es steht kein Text darauf. Scanne die Rückseite oder den Barcode.");
-    }
+    const nothing = !albums.length && !guess && !read.text.length && !read.catno;
     setFormat(localStorage.getItem("platten.coverFormat") || "");
     showResults();
     const searches = albums.map((a) => ({ label: [a.artist, a.title].filter(Boolean).join(" – "), queries: albumQueries(a) }));
     if (read.catno) searches.push({ label: "Nr. " + read.catno, queries: [{ catno: read.catno }] });
-    if (guess) searches.push({ label: "Google: " + guess, queries: [{ q: guess }] });
-    if (!searches.length) searches.push({ label: read.text.slice(0, 2).join(" "), queries: read.text.slice(0, 3).map((q) => ({ q })) });
+    if (guess && !albums.length) searches.push({ label: "Google: " + guess, queries: [{ q: guess }] });
+    if (!searches.length && !nothing) searches.push({ label: read.text.slice(0, 2).join(" "), queries: read.text.slice(0, 3).map((q) => ({ q })) });
     $("coverInfo").hidden = false;
     $("coverPhoto").src = photo;
+    offerLens(photo);
     $("coverText").textContent = [
       read.text.length ? "Gelesen: " + read.text.join(" · ").slice(0, 140) : "",
       cfg.vision ? (web.pages ? "Bildersuche: gefunden." : problems.length ? "" : "Bildersuche: kein Treffer.")
@@ -941,6 +944,12 @@ async function recognizeCover(blob) {
     $("coverFound").hidden = !web.hints.length;
     $("coverFound").open = false;
     $("coverHints").replaceChildren(...web.hints.map((x) => h("li", {}, x)));
+    if (nothing) {
+      $("addQ").value = "";
+      $("coverPicks").replaceChildren();
+      $("resMsg").textContent = "Cover nicht gefunden, und es steht kein Text darauf. Scanne die Rückseite oder den Barcode, oder gib das Foto an die Google-App.";
+      return;
+    }
     const mine = await tryCoverSearches(searches);
     if (mine && hits.length && !read.text.length && !albums[0]?.score) {
       picked = null; // nichts vorauswählen, was nur geraten ist
@@ -953,6 +962,21 @@ async function recognizeCover(blob) {
     if (run === scanRun) $("shutter").disabled = false;
   }
 }
+
+/** Das Foto über das Teilen-Menü an die Google-App geben, die Google Lens benutzt. */
+function offerLens(photo) {
+  const bytes = Uint8Array.from(atob(photo.split(",")[1]), (c) => c.charCodeAt(0));
+  const files = [new File([bytes], "cover.jpg", { type: "image/jpeg" })];
+  $("lensBtn").hidden = !navigator.canShare?.({ files });
+  $("lensBtn").onclick = () => navigator.share({ files }).catch((e) => { if (e.name !== "AbortError") toast("Teilen hat nicht geklappt."); });
+}
+$("pasteBtn").addEventListener("click", async () => {
+  let text = "";
+  try { text = (await navigator.clipboard.readText()).replace(/\s+/g, " ").trim(); } catch { /* nicht erlaubt */ }
+  if (!text) { toast("Nichts zum Einfügen. Kopiere zuerst den Albumnamen."); return; }
+  $("addQ").value = text.slice(0, 150);
+  $("searchForm").requestSubmit();
+});
 
 /** Vorschläge als Knöpfe anbieten und beim ersten beginnen, zu dem Discogs etwas findet. false = selbst weitergetippt. */
 async function tryCoverSearches(searches) {

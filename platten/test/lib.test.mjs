@@ -91,7 +91,7 @@ test("Bildersuche auswerten", () => {
   const r = L.webHints({ bestGuessLabels: [{ label: "neu lp" }], webEntities: [{ description: "Neu!" }, {}],
     pagesWithMatchingImages: [{ url: "https://www.discogs.com/de/release/123-Neu-Neu", pageTitle: "<b>Neu!</b> - Neu!" },
       { url: "https://www.discogs.com/Neu-Neu/master/45?x=1" }, { url: "https://discogs.com/artist/9" }, { url: "https://www.discogs.com/release/123" }] });
-  assert.deepEqual(r.discogs, [{ type: "release", id: "123" }, { type: "master", id: "45" }]);
+  assert.deepEqual(r.discogs, [{ type: "release", id: "123", sure: false }, { type: "master", id: "45", sure: false }]);
   assert.deepEqual(r.hints, ["neu lp", "Neu! - Neu!", "Neu!"]);
   assert.deepEqual(L.webHints(undefined), { discogs: [], hints: [], guess: "", pages: 0 });
 });
@@ -101,6 +101,18 @@ test("Bildersuche schlägt falschen Vorschlag", () => {
   assert.deepEqual(L.rankAlbums(list, hints).map((a) => [a.title, a.score]), [["Geri Reig", 2], ["Jazz", 0]]);
   assert.equal(L.rankAlbums(list, [])[0].title, "Jazz");
   assert.equal(L.guessQuery("Neu! 75 Vinyl LP album cover"), "neu 75");
+});
+test("Discogs-Bild schlägt Discogs-Seite", () => {
+  const path = btoa("s3://discogs-database-images/R-777-1562.jpeg").replace(/=+$/, "").match(/.{1,16}/g).join("/");
+  const url = `https://i.discogs.com/Sig-nature_x/rs:fit/g:sm/q:40/h:150/w:150/${path}.jpeg`;
+  assert.equal(L.releaseOfImage(url), "777");
+  assert.equal(L.releaseOfImage("https://img.discogs.com/abc=/fit-in/300x300/discogs-images/R-42-123.jpeg.jpg"), "42");
+  assert.equal(L.releaseOfImage("https://img.discogs.com/discogs-images/A-42-123.jpeg.jpg"), "");
+  assert.equal(L.releaseOfImage("https://example.com/R-42-1.jpg"), "");
+  const r = L.webHints({ pagesWithMatchingImages: [{ url: "https://www.discogs.com/release/9-Hot-Snakes-Peel-Sessions", pageTitle: "Hot Snakes - Peel Sessions", partialMatchingImages: [{ url }] }] });
+  assert.deepEqual(r.discogs, [{ type: "release", id: "777", sure: true }]);
+  const ranked = L.rankAlbums([{ artist: "Hot Snakes", title: "Peel Sessions", sure: false }, { artist: "RFTC", title: "Fire", sure: true }], r.hints);
+  assert.deepEqual(ranked.map((a) => [a.artist, a.score]), [["RFTC", 100], ["Hot Snakes", 0]]);
 });
 test("Cover-Ausschnitt", () => {
   const b = L.coverBox([168, 61, 852, 967]);
